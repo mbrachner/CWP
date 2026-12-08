@@ -1,0 +1,305 @@
+//! The controller working position window.
+
+mod radar;
+
+use cwp::airport::Airport;
+use cwp::command;
+use cwp::sim::{Aircraft, Kind, Phase, Sim, Who};
+use egui::{Color32, RichText};
+use radar::{Preset, RadarView};
+
+pub struct CwpApp {
+    sim: Sim,
+    selected: Option<u32>,
+    cmd: String,
+    cmd_error: Option<String>,
+    focus_cmd: bool,
+    view: RadarView,
+}
+
+impl CwpApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, airport: Airport) -> Self {
+        cc.egui_ctx.set_theme(egui::Theme::Dark);
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1);
+        Self {
+            sim: Sim::with_scenario(airport, seed),
+            selected: None,
+            cmd: String::new(),
+            cmd_error: None,
+            focus_cmd: true,
+            view: RadarView::default(),
+        }
+    }
+
+    fn run(&mut self, line: &str) {
+        match command::execute(&mut self.sim, line, self.selected) {
+            Ok(id) => {
+                if id.is_some() {
+                    self.selected = id;
+                }
+                self.cmd_error = None;
+            }
+            Err(e) => self.cmd_error = Some(e),
+        }
+    }
+
+    fn hotkeys(&mut self, ui: &egui::Ui) {
+        use egui::Key;
+        let keys = [
+            (Key::F1, "CLR"),
+            (Key::F2, "PUSH"),
+            (Key::F3, "TAXI"),
+            (Key::F4, "LU"),
+            (Key::F5, "CTO"),
+            (Key::F6, "CTL"),
+            (Key::F7, "HO"),
+            (Key::F8, "HOLD"),
+            (Key::F9, "CONT"),
+        ];
+        for (k, c) in keys {
+            if ui.input(|i| i.key_pressed(k)) && self.selected.is_some() {
+                self.run(c);
+            }
+        }
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.selected = None;
+        }
+    }
+
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let s = &mut self.sim;
+            ui.label(RichText::new(format!("{} TWR", s.airport.icao)).strong().size(16.0));
+            ui.label(RichText::new(&s.airport.name).weak());
+            ui.separator();
+            ui.label(RichText::new(s.clock()).monospace().size(16.0).color(Color32::from_rgb(140, 230, 140)));
+            ui.separator();
+            ui.label(RichText::new(format!("WIND {}", s.wind())).monospace());
+            ui.label(RichText::new(format!("ATIS {}", s.atis)).monospace());
+            ui.separator();
+            ui.label("RWY");
+            for r in s.airport.runway_end_names() {
+                if ui.selectable_label(s.active_runway == r, RichText::new(&r).monospace()).clicked()
+                    && s.active_runway != r
+                {
+                    let _ = s.set_runway(&r);
+                }
+            }
+            ui.separator();
+            let pause = if s.paused { "▶ Resume" } else { "⏸ Pause" };
+            if ui.button(pause).clicked() {
+                s.paused = !s.paused;
+            }
+            for f in [1.0, 2.0, 4.0, 8.0] {
+                if ui.selectable_label(s.speed == f, format!("{f}x")).clicked() {
+                    s.speed = f;
+                }
+            }
+            ui.separator();
+            if ui.button("+ Arrival").clicked()
+                && let Err(e) = s.spawn_arrival(10.0)
+            {
+                self.cmd_error = Some(e);
+            }
+            if ui.button("+ Departure").clicked()
+                && let Err(e) = s.spawn_departure(Some(3.0))
+            {
+                self.cmd_error = Some(e);
+            }
+            ui.checkbox(&mut s.auto_traffic, "Auto traffic");
+            ui.separator();
+            ui.label("View");
+            for (p, name) in [(Preset::Ground, "Ground"), (Preset::Tower, "Tower"), (Preset::Approach, "Approach")] {
+                if ui.button(name).clicked() {
+                    self.view.fit_request = Some(p);
+                }
+            }
+            ui.separator();
+            let st = &self.sim.stats;
+            ui.label(
+                RichText::new(format!(
+                    "DEP {}  ARR {}  GA {}  LATE HO {}",
+                    st.departures, st.arrivals, st.go_arounds, st.late_handoffs
+                ))
+                .monospace()
+                .weak(),
+            );
+        });
+    }
+
+    fn bottom(&mut self, ui: &mut egui::Ui) {
+        let target = self.selected.and_then(|id| self.sim.get(id)).map(|a| a.callsign.clone());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(target.clone().unwrap_or_else(|| "—".into())).monospace().strong().size(15.0));
+            let hint = match &target {
+                Some(cs) => format!("Instruction for {cs} (e.g. TAXI 27 VIA B D A), or CALLSIGN INSTR …"),
+                None => "CALLSIGN INSTRUCTION   e.g.  DLH123 CLR   ·   RWY 09   ·   ARR 8".into(),
+            };
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut self.cmd)
+                    .font(egui::TextStyle::Monospace)
+                    .hint_text(hint)
+                    .desired_width(f32::INFINITY),
+            );
+            if self.focus_cmd {
+                resp.request_focus();
+                self.focus_cmd = false;
+            }
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                let line = std::mem::take(&mut self.cmd);
+                self.run(&line);
+                self.focus_cmd = true;
+            }
+        });
+        if let Some(e) = &self.cmd_error {
+            ui.label(RichText::new(e).color(Color32::from_rgb(255, 110, 110)));
+        } else {
+            ui.label(
+                RichText::new(
+                    "F1 CLR · F2 PUSH · F3 TAXI · F4 LU · F5 CTO · F6 CTL · F7 HO · F8 HOLD · F9 CONT · Esc deselect · \
+                     right-click aircraft for menu · drag to pan, scroll to zoom",
+                )
+                .weak()
+                .small(),
+            );
+        }
+        ui.separator();
+        egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
+            let start = self.sim.log.len().saturating_sub(300);
+            for e in &self.sim.log[start..] {
+                let t = (self.sim.start_clock as f64 + e.time) as u64 % 86_400;
+                let ts = format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60);
+                let (who, color) = match &e.who {
+                    Who::Atc => ("TWR".to_string(), Color32::from_rgb(140, 230, 140)),
+                    Who::Pilot(cs) => (cs.clone(), Color32::from_gray(225)),
+                    Who::System => ("SYS".to_string(), Color32::from_rgb(230, 170, 90)),
+                };
+                ui.label(RichText::new(format!("{ts}  {who:<8} {}", e.text)).monospace().color(color));
+            }
+        });
+    }
+
+    fn strips(&mut self, ui: &mut egui::Ui) {
+        const BAYS: &[(&str, &[Phase])] = &[
+            ("ARRIVALS", &[Phase::Approach, Phase::GoAround]),
+            ("AIRBORNE", &[Phase::Airborne]),
+            ("RUNWAY", &[Phase::LiningUp, Phase::LinedUp, Phase::TakeoffRoll, Phase::LandingRoll, Phase::Vacating]),
+            ("HOLDING POINT", &[Phase::HoldingShort]),
+            ("TAXI", &[Phase::ReadyTaxi, Phase::Taxiing, Phase::Vacated, Phase::TaxiIn]),
+            ("PUSH / START", &[Phase::Cleared, Phase::PushingBack]),
+            ("CLEARANCE", &[Phase::AtStand]),
+            ("PARKED", &[Phase::Parked]),
+        ];
+        let mut commands: Vec<String> = Vec::new();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for (title, phases) in BAYS {
+                let list: Vec<&Aircraft> = self.sim.aircraft.iter().filter(|a| phases.contains(&a.phase)).collect();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(*title).strong().color(Color32::from_gray(170)));
+                    ui.label(RichText::new(format!("{}", list.len())).weak());
+                });
+                for a in list {
+                    if let Some(c) = strip(ui, &self.sim, a, &mut self.selected) {
+                        commands.push(c);
+                    }
+                }
+                ui.add_space(6.0);
+            }
+        });
+        for c in commands {
+            self.run(&c);
+        }
+    }
+}
+
+/// One flight progress strip. Returns a command if a button was pressed.
+fn strip(ui: &mut egui::Ui, sim: &Sim, a: &Aircraft, selected: &mut Option<u32>) -> Option<String> {
+    let sel = *selected == Some(a.id);
+    let (fill, accent) = match a.kind {
+        Kind::Departure => (Color32::from_rgb(28, 44, 64), radar::DEP),
+        Kind::Arrival => (Color32::from_rgb(60, 50, 26), radar::ARR),
+    };
+    let stroke =
+        if sel { egui::Stroke::new(2.0, Color32::WHITE) } else { egui::Stroke::new(1.0, accent.gamma_multiply(0.5)) };
+    let mut out = None;
+    egui::Frame::new().fill(fill).stroke(stroke).corner_radius(3).inner_margin(egui::Margin::symmetric(6, 4)).show(
+        ui,
+        |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let cs = RichText::new(&a.callsign).monospace().strong().size(15.0).color(accent);
+                if ui.selectable_label(sel, cs).clicked() {
+                    *selected = if sel { None } else { Some(a.id) };
+                }
+                ui.label(RichText::new(format!("{}/{}", a.actype, a.wake)).monospace());
+                let route = match a.kind {
+                    Kind::Departure => format!("→{}", a.ades),
+                    Kind::Arrival => format!("{}→", a.adep),
+                };
+                ui.label(RichText::new(route).monospace());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(format!("RWY {}", a.runway)).monospace().weak());
+                    ui.label(RichText::new(format!("STD {}", sim.airport.nodes[a.stand].name)).monospace().weak());
+                });
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(a.phase.label()).monospace().color(Color32::from_gray(210)));
+                if let Some(sid) = &a.sid {
+                    ui.label(RichText::new(sid).monospace().weak());
+                }
+                if let Some(sq) = a.squawk {
+                    ui.label(RichText::new(format!("{sq:04}")).monospace().weak());
+                }
+                if a.holding {
+                    ui.label(RichText::new("HOLDING").monospace().color(Color32::from_rgb(255, 140, 80)));
+                }
+                if a.cleared_land || a.cleared_takeoff {
+                    ui.label(RichText::new("CLRD").monospace().color(Color32::from_rgb(120, 255, 140)));
+                }
+                if let Some(r) = a.request {
+                    ui.label(
+                        RichText::new(r.label())
+                            .monospace()
+                            .strong()
+                            .background_color(Color32::from_rgb(200, 160, 30))
+                            .color(Color32::BLACK),
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    for act in sim.actions(a).into_iter().rev() {
+                        if ui.small_button(act.command()).on_hover_text(act.label()).clicked() {
+                            out = Some(format!("{} {}", a.callsign, act.command()));
+                        }
+                    }
+                });
+            });
+        },
+    );
+    out
+}
+
+impl eframe::App for CwpApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let dt = ui.input(|i| i.stable_dt).min(0.1);
+        self.sim.update(dt);
+        if self.selected.is_some_and(|id| self.sim.get(id).is_none()) {
+            self.selected = None;
+        }
+        self.hotkeys(ui);
+
+        egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
+        egui::Panel::bottom("log").resizable(true).default_size(220.0).show(ui, |ui| self.bottom(ui));
+        egui::Panel::right("strips").resizable(true).default_size(430.0).min_size(320.0).show(ui, |ui| self.strips(ui));
+        let mut menu_cmd = None;
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            menu_cmd = radar::show(ui, &self.sim, &mut self.view, &mut self.selected);
+        });
+        if let Some(c) = menu_cmd {
+            self.run(&c);
+        }
+        ui.ctx().request_repaint();
+    }
+}

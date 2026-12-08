@@ -1,0 +1,76 @@
+{
+  "icao": "ZZDF",
+  "name": "Demo Field",
+  "elevation_ft": 400,
+  "runways": [
+    { "width": 45, "ends": [ { "name": "09", "x": -1500, "y": 0 }, { "name": "27", "x": 1500, "y": 0 } ] }
+  ],
+  "nodes": [
+    { "id": "R1", "x": -1500, "y": 0, "kind": "runway" },
+    { "id": "R3", "x": -500,  "y": 0, "kind": "runway" },
+    { "id": "R5", "x": 500,   "y": 0, "kind": "runway" },
+    { "id": "R7", "x": 1500,  "y": 0, "kind": "runway" },
+
+    { "id": "H1", "x": -1500, "y": -90, "kind": "holding", "name": "A1" },
+    { "id": "H3", "x": -500,  "y": -90, "kind": "holding", "name": "A3" },
+    { "id": "H5", "x": 500,   "y": -90, "kind": "holding", "name": "A5" },
+    { "id": "H7", "x": 1500,  "y": -90, "kind": "holding", "name": "A7" },
+
+    { "id": "A1", "x": -1500, "y": -200, "kind": "taxiway" },
+    { "id": "A3", "x": -500,  "y": -200, "kind": "taxiway" },
+    { "id": "A5", "x": 500,   "y": -200, "kind": "taxiway" },
+    { "id": "A7", "x": 1500,  "y": -200, "kind": "taxiway" },
+
+    { "id": "BW", "x": -500, "y": -400, "kind": "taxiway" },
+    { "id": "B1", "x": -400, "y": -400, "kind": "taxiway" },
+    { "id": "B2", "x": -200, "y": -400, "kind": "taxiway" },
+    { "id": "B3", "x": 0,    "y": -400, "kind": "taxiway" },
+    { "id": "B4", "x": 200,  "y": -400, "kind": "taxiway" },
+    { "id": "B5", "x": 400,  "y": -400, "kind": "taxiway" },
+    { "id": "BE", "x": 500,  "y": -400, "kind": "taxiway" },
+
+    { "id": "S11", "x": -400, "y": -500, "kind": "stand", "name": "11" },
+    { "id": "S12", "x": -200, "y": -500, "kind": "stand", "name": "12" },
+    { "id": "S13", "x": 0,    "y": -500, "kind": "stand", "name": "13" },
+    { "id": "S14", "x": 200,  "y": -500, "kind": "stand", "name": "14" },
+    { "id": "S15", "x": 400,  "y": -500, "kind": "stand", "name": "15" },
+    { "id": "S21", "x": -400, "y": -310, "kind": "stand", "name": "21" },
+    { "id": "S22", "x": -200, "y": -310, "kind": "stand", "name": "22" },
+    { "id": "S23", "x": 0,    "y": -310, "kind": "stand", "name": "23" },
+    { "id": "S24", "x": 200,  "y": -310, "kind": "stand", "name": "24" },
+    { "id": "S25", "x": 400,  "y": -310, "kind": "stand", "name": "25" }
+  ],
+  "edges": [
+    { "from": "R1", "to": "R3", "taxiway": "RWY" },
+    { "from": "R3", "to": "R5", "taxiway": "RWY" },
+    { "from": "R5", "to": "R7", "taxiway": "RWY" },
+
+    { "from": "R1", "to": "H1", "taxiway": "A1" },
+    { "from": "H1", "to": "A1", "taxiway": "A1" },
+    { "from": "R3", "to": "H3", "taxiway": "A3" },
+    { "from": "H3", "to": "A3", "taxiway": "A3" },
+    { "from": "R5", "to": "H5", "taxiway": "A5" },
+    { "from": "H5", "to": "A5", "taxiway": "A5" },
+    { "from": "R7", "to": "H7", "taxiway": "A7" },
+    { "from": "H7", "to": "A7", "taxiway": "A7" },
+
+    { "from": "A1", "to": "A3", "taxiway": "A" },
+    { "from": "A3", "to": "A5", "taxiway": "A" },
+    { "from": "A5", "to": "A7", "taxiway": "A" },
+
+    { "from": "A3", "to": "BW", "taxiway": "C" },
+    { "from": "A5", "to": "BE", "taxiway": "D" },
+
+    { "from": "BW", "to": "B1", "taxiway": "B" },
+    { "from": "B1", "to": "B2", "taxiway": "B" },
+    { "from": "B2", "to": "B3", "taxiway": "B" },
+    { "from": "B3", "to": "B4", "taxiway": "B" },
+    { "from": "B4", "to": "B5", "taxiway": "B" },
+    { "from": "B5", "to": "BE", "taxiway": "B" },
+
+    { "from": "B1", "to": "S11" }, { "from": "B2", "to": "S12" }, { "from": "B3", "to": "S13" },
+    { "from": "B4", "to": "S14" }, { "from": "B5", "to": "S15" },
+    { "from": "B1", "to": "S21" }, { "from": "B2", "to": "S22" }, { "from": "B3", "to": "S23" },
+    { "from": "B4", "to": "S24" }, { "from": "B5", "to": "S25" }
+  ]
+}
