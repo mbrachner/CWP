@@ -15,7 +15,7 @@
 //! | `GA`                         | go around                                       |
 //! | `HO`                         | hand off to departure / approach                |
 //!
-//! Session commands: `RWY 27`, `ARR [nm]`, `DEP`, `PAUSE`, `SPEED n`.
+//! Session commands: `RWY 27` (both), `DEPRWY 01L`, `ARRRWY 01R`, `ARR [nm]`, `DEP`, `PAUSE`, `SPEED n`.
 
 use crate::sim::Sim;
 
@@ -33,6 +33,16 @@ pub fn execute(sim: &mut Sim, input: &str, selected: Option<u32>) -> Result<Opti
         "RWY" | "RUNWAY" => {
             let r = tokens.get(1).ok_or("usage: RWY <runway>")?;
             sim.set_runway(r)?;
+            return Ok(None);
+        }
+        "DEPRWY" => {
+            let r = tokens.get(1).ok_or("usage: DEPRWY <runway>")?;
+            sim.set_dep_runway(r)?;
+            return Ok(None);
+        }
+        "ARRRWY" => {
+            let r = tokens.get(1).ok_or("usage: ARRRWY <runway>")?;
+            sim.set_arr_runway(r)?;
             return Ok(None);
         }
         "ARR" => {

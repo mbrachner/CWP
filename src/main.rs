@@ -1,7 +1,7 @@
 //! Tower controller working position (CWP) with built-in traffic simulator.
 //!
-//! Native: `cwp [path/to/airport.json]` — without an argument the demo airport is loaded.
-//! Web: built with `scripts/build-web.sh`, runs the demo airport in a browser canvas.
+//! Native: `cwp [path/to/airport.json]` — without an argument the first built-in airport is loaded.
+//! Web: built with `scripts/build-web.sh`; built-in airports are chosen in the top bar.
 
 mod ui;
 
@@ -9,12 +9,12 @@ use cwp::airport::Airport;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
-    let airport = match std::env::args().nth(1) {
+    let (airport, builtin) = match std::env::args().nth(1) {
         Some(path) => {
             let json = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
-            Airport::from_json(&json).unwrap_or_else(|e| panic!("invalid airport file {path}: {e}"))
+            (Airport::from_json(&json).unwrap_or_else(|e| panic!("invalid airport file {path}: {e}")), None)
         }
-        None => Airport::demo(),
+        None => (Airport::from_json(Airport::BUILTIN[0].1).expect("built-in airport is valid"), Some(0)),
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -23,7 +23,17 @@ fn main() -> eframe::Result {
             .with_title(format!("CWP — {} Tower", airport.icao)),
         ..Default::default()
     };
-    eframe::run_native("cwp", options, Box::new(|cc| Ok(Box::new(ui::CwpApp::new(cc, airport)))))
+    eframe::run_native(
+        "cwp",
+        options,
+        Box::new(move |cc| {
+            let app = ui::CwpApp::new(cc, airport);
+            Ok(Box::new(match builtin {
+                Some(i) => app.with_builtin(i),
+                None => app,
+            }))
+        }),
+    )
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -41,7 +51,10 @@ fn main() {
             .start(
                 canvas,
                 eframe::WebOptions::default(),
-                Box::new(|cc| Ok(Box::new(ui::CwpApp::new(cc, Airport::demo())))),
+                Box::new(|cc| {
+                    let ap = Airport::from_json(Airport::BUILTIN[0].1).expect("built-in airport is valid");
+                    Ok(Box::new(ui::CwpApp::new(cc, ap).with_builtin(0)))
+                }),
             )
             .await;
         if let Some(status) = document.get_element_by_id("status") {

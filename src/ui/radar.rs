@@ -82,7 +82,7 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
         let pad = P::new(150.0, 150.0);
         match p {
             Preset::Ground => view.fit(rect, lo - pad, hi + pad),
-            Preset::Tower => view.fit(rect, P::new(-3500.0, -1800.0), P::new(3500.0, 1400.0)),
+            Preset::Tower => view.fit(rect, lo - P::new(2500.0, 2500.0), hi + P::new(2500.0, 2500.0)),
             Preset::Approach => view.fit(rect, P::new(-12.0 * NM, -6.0 * NM), P::new(12.0 * NM, 6.0 * NM)),
         }
     }
@@ -108,8 +108,8 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
     let s = |p: P| view.to_screen(rect, p);
     let px = |m: f32| (m * view.scale).max(1.0);
 
-    // Extended centreline of the active runway.
-    if let Some(end) = ap.runway_end(&sim.active_runway) {
+    // Extended centreline of the arrival runway.
+    if let Some(end) = ap.runway_end(&sim.arr_runway) {
         let far = end.threshold - end.dir * (12.0 * NM);
         painter.extend(Shape::dashed_line(
             &[s(end.threshold), s(far)],
@@ -158,9 +158,14 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
         for k in 0..2 {
             let inward = if k == 0 { d } else { -d };
             let pos = s(r.ends[k] - inward * 30.0);
-            let active = r.names[k] == sim.active_runway;
-            let color = if active { Color32::from_rgb(120, 255, 140) } else { Color32::WHITE };
-            painter.text(pos, Align2::CENTER_CENTER, &r.names[k], FontId::monospace(14.0), color);
+            let name = &r.names[k];
+            let (text, color) = match (*name == sim.dep_runway, *name == sim.arr_runway) {
+                (true, true) => (name.clone(), Color32::from_rgb(120, 255, 140)),
+                (true, false) => (format!("{name} DEP"), DEP),
+                (false, true) => (format!("{name} ARR"), ARR),
+                _ => (name.clone(), Color32::WHITE),
+            };
+            painter.text(pos, Align2::CENTER_CENTER, text, FontId::monospace(14.0), color);
         }
     }
 
@@ -193,8 +198,7 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
     for (i, n) in ap.nodes.iter().enumerate() {
         match n.kind {
             NodeKind::Holding => {
-                if let Some(rn) = ap.runway_node_of_holding(i) {
-                    let d = (ap.nodes[rn].pos - n.pos).norm();
+                if let Some(d) = ap.holding_dir(i) {
                     let half = 18.0_f32.max(7.0 / view.scale);
                     let perp = P::new(-d.y, d.x);
                     painter.line_segment(
@@ -215,11 +219,10 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
             }
             NodeKind::Stand => {
                 painter.circle_stroke(s(n.pos), px(18.0).max(3.0), Stroke::new(1.0, STAND));
-                if view.scale > 0.12 {
-                    let below = ap.stand_entry(i).map(|e| ap.nodes[e].pos.y > n.pos.y).unwrap_or(true);
-                    let off = if below { -26.0 } else { 26.0 };
+                if view.scale > 0.3 {
+                    let nose = P::from_heading(ap.stand_heading(i));
                     painter.text(
-                        s(n.pos + P::new(0.0, off)),
+                        s(n.pos + nose * 30.0_f32.max(14.0 / view.scale)),
                         Align2::CENTER_CENTER,
                         &n.name,
                         FontId::monospace(11.0),
@@ -269,6 +272,15 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
     painter.line_segment([o, o + vec2(bar_m * view.scale, 0.0)], Stroke::new(2.0, Color32::GRAY));
     let txt = if bar_m >= NM { format!("{:.0} NM", bar_m / NM) } else { format!("{bar_m:.0} m") };
     painter.text(o + vec2(0.0, -4.0), Align2::LEFT_BOTTOM, txt, FontId::monospace(11.0), Color32::GRAY);
+    if !ap.attribution.is_empty() {
+        painter.text(
+            rect.right_bottom() + vec2(-10.0, -8.0),
+            Align2::RIGHT_BOTTOM,
+            &ap.attribution,
+            FontId::proportional(11.0),
+            Color32::from_gray(120),
+        );
+    }
 
     // Selection.
     let pick = |pos: Pos2| -> Option<u32> {

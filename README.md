@@ -10,7 +10,7 @@ with typed commands, strip buttons or the radar context menu.
 ## Running
 
 ```bash
-cargo run --release                         # demo airport
+cargo run --release                         # Oslo Gardermoen (switch airports in the top bar)
 cargo run --release -- path/to/airport.json # your own layout
 ```
 
@@ -26,14 +26,14 @@ python3 -m http.server -d web/dist 8080            # then open http://localhost:
 ```
 
 `web/dist` (`index.html`, `cwp.js`, `cwp_bg.wasm`) is a static site you can host anywhere. The web
-build uses the demo airport and needs WebGL2 or WebGPU. Function keys work as hotkeys; the page
+build includes all built-in airports and needs WebGL2 or WebGPU. Function keys work as hotkeys; the page
 stops the browser's own F1–F9 actions.
 
 ## The screen
 
 | Area | What it shows |
 |------|---------------|
-| **Top bar** | ICAO, UTC sim clock, wind, ATIS, runway in use (click to change), pause and sim speed (1–8x), manual traffic spawn, view presets (Ground / Tower / Approach), session stats |
+| **Top bar** | ICAO and airport chooser, UTC sim clock, wind, ATIS, departure and arrival runways (click to change), pause and sim speed (1–8x), manual traffic spawn, view presets (Ground / Tower / Approach), session stats |
 | **Radar** (centre) | Runways, taxiways with signs, stop bars, stands, extended centreline with 1 NM ticks. Ground targets as aircraft symbols, airborne targets with altitude/speed label, history dots and 30 s speed vector. The selected aircraft's taxi route is drawn dashed. Alerts (runway incursion, occupied runway on short final, ground proximity, go-arounds, late hand-offs) flash top-left. Drag to pan, scroll to zoom, click to select, right-click for an instruction menu. |
 | **Strip bays** (right) | One strip per flight, sorted into Arrivals, Airborne, Runway, Holding point, Taxi, Push/Start, Clearance and Parked. Departures are blue, arrivals amber. Pending pilot requests are highlighted, and buttons offer the instructions that are valid now. |
 | **Log + command line** (bottom) | Radio log with controller phraseology and pilot readbacks; command line with error feedback. |
@@ -55,7 +55,7 @@ selected aircraft; several instructions can be chained (`DLH123 LU CTO`). Case-i
 | `GA` | — | Go around |
 | `HO` | F7 | Hand off (departure → Departure, go-around → Approach) |
 
-Session commands: `RWY 09` (runway in use), `ARR [nm]` (spawn arrival on final), `DEP` (spawn
+Session commands: `RWY 09` (one runway for everything), `DEPRWY 01L` / `ARRRWY 01R` (segregated runways), `ARR [nm]` (spawn arrival on final), `DEP` (spawn
 departure), `SPEED 4`, `PAUSE`.
 
 ## Traffic behaviour
@@ -69,15 +69,43 @@ departure), `SPEED 4`, `PAUSE`.
   the controller's job: hold one aircraft or route it via another taxiway.
 - Airborne departures expect a hand-off. Above 4000 ft AGL they call you (counted as a late hand-off); at 6000 ft they leave the frequency.
 
-## Airport files
+## Airports
 
-Layouts are JSON (see `assets/airports/demo.json`, a fictional single-runway field), in local metres (x east, y north):
+| Airport | File | Source |
+|---------|------|--------|
+| **ENGM Oslo Gardermoen** | `assets/airports/engm.json` | Converted from the [AirportSim](https://github.com/mbrachner/AirportSim) layout (OpenStreetMap geometry, AIP Norway data) |
+| ZZDF Demo Field | `assets/airports/demo.json` | Fictional single-runway field |
 
-- `runways`: width and two ends (`name`, `x`, `y`).
-- `nodes`: `id`, `x`, `y`, `kind` (`taxiway`, `holding`, `runway`, `stand`) and a display `name` for stands and holding points.
+Gardermoen opens with departures on 01L and arrivals on 01R. It has 85 stands with AIP wingspan
+limits (heavies only get stands that fit them) and runway holding points A1–A9 and B1–B9. Taxi
+routes follow the real taxiways, e.g. stand 77 → A1 via R, P, D, D1, Y, H, G1, G, E, K, N. Landing
+traffic leaves at the first usable exit, rapid exits included.
+
+The remote stands 321–332, and holding points C2–C4, are west of runway 01L/19R. They can only be reached by crossing that
+runway, which the CWP does not support yet, so they are not used.
+
+Map data © OpenStreetMap contributors, available under the [ODbL](https://opendatacommons.org/licenses/odbl/).
+The AIP values are transcribed for simulation only. **Not for navigation.**
+
+To regenerate the Gardermoen file from an AirportSim checkout:
+
+```bash
+python3 scripts/import_airportsim.py ../AirportSim/data/layout/engm-layout.json assets/airports/engm.json
+```
+
+### File format
+
+Layouts are JSON in local metres (x east, y north):
+
+- Top level: `icao`, `name`, `elevation_ft`, optional `radio_name` ("Gardermoen" → "Gardermoen Tower"),
+  `attribution`, and `departure_runway` / `arrival_runway` (runway configuration to start with).
+- `runways`: width and two ends (`name`, `x`, `y` of the threshold).
+- `nodes`: `id`, `x`, `y`, `kind` (`taxiway`, `holding`, `runway`, `stand`), and a display `name` for stands and holding points.
+  Holding points may give `runway_node` (the runway node they protect). Without it, the nearest runway node reachable within 800 m is used.
+  Stands may give `entry` (where the lead-in line starts; pushback ends there) and `max_wingspan` (metres).
 - `edges`: `from`, `to`, `taxiway` name (`RWY` for runway segments, empty for stand lead-ins).
 
-Runway nodes connect to holding points, and holding points connect to taxiway nodes. Taxi routing never uses the runway.
+Taxi routing never uses a runway. Line-up and vacating follow the path between a holding point and its runway node.
 
 ## Code layout
 

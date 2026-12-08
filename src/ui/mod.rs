@@ -15,6 +15,8 @@ pub struct CwpApp {
     cmd_error: Option<String>,
     focus_cmd: bool,
     view: RadarView,
+    /// Index into `Airport::BUILTIN`, or None for an airport loaded from a file.
+    airport_choice: Option<usize>,
 }
 
 impl CwpApp {
@@ -28,6 +30,25 @@ impl CwpApp {
             cmd_error: None,
             focus_cmd: true,
             view: RadarView::default(),
+            airport_choice: None,
+        }
+    }
+
+    pub fn with_builtin(mut self, index: usize) -> Self {
+        self.airport_choice = Some(index);
+        self
+    }
+
+    fn load_builtin(&mut self, index: usize) {
+        match Airport::from_json(Airport::BUILTIN[index].1) {
+            Ok(ap) => {
+                self.sim = Sim::with_scenario(ap, random_seed());
+                self.airport_choice = Some(index);
+                self.selected = None;
+                self.cmd_error = None;
+                self.view = RadarView::default();
+            }
+            Err(e) => self.cmd_error = Some(format!("cannot load airport: {e}")),
         }
     }
 
@@ -67,22 +88,34 @@ impl CwpApp {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        let mut pick = None;
+        ui.horizontal_wrapped(|ui| {
             let s = &mut self.sim;
             ui.label(RichText::new(format!("{} TWR", s.airport.icao)).strong().size(16.0));
-            ui.label(RichText::new(&s.airport.name).weak());
+            let current = match self.airport_choice {
+                Some(i) => Airport::BUILTIN[i].0.to_string(),
+                None => s.airport.name.clone(),
+            };
+            egui::ComboBox::from_id_salt("airport").selected_text(current).show_ui(ui, |ui| {
+                for (i, (name, _)) in Airport::BUILTIN.iter().enumerate() {
+                    if ui.selectable_label(self.airport_choice == Some(i), *name).clicked() {
+                        pick = Some(i);
+                    }
+                }
+            });
             ui.separator();
             ui.label(RichText::new(s.clock()).monospace().size(16.0).color(Color32::from_rgb(140, 230, 140)));
             ui.separator();
             ui.label(RichText::new(format!("WIND {}", s.wind())).monospace());
             ui.label(RichText::new(format!("ATIS {}", s.atis)).monospace());
             ui.separator();
-            ui.label("RWY");
-            for r in s.airport.runway_end_names() {
-                if ui.selectable_label(s.active_runway == r, RichText::new(&r).monospace()).clicked()
-                    && s.active_runway != r
-                {
-                    let _ = s.set_runway(&r);
+            for (label, dep) in [("DEP", true), ("ARR", false)] {
+                ui.label(label);
+                for r in s.airport.runway_end_names() {
+                    let current = if dep { &s.dep_runway } else { &s.arr_runway };
+                    if ui.selectable_label(*current == r, RichText::new(&r).monospace()).clicked() && *current != r {
+                        let _ = if dep { s.set_dep_runway(&r) } else { s.set_arr_runway(&r) };
+                    }
                 }
             }
             ui.separator();
@@ -125,6 +158,9 @@ impl CwpApp {
                 .weak(),
             );
         });
+        if let Some(i) = pick {
+            self.load_builtin(i);
+        }
     }
 
     fn bottom(&mut self, ui: &mut egui::Ui) {
@@ -133,7 +169,7 @@ impl CwpApp {
             ui.label(RichText::new(target.clone().unwrap_or_else(|| "—".into())).monospace().strong().size(15.0));
             let hint = match &target {
                 Some(cs) => format!("Instruction for {cs} (e.g. TAXI 27 VIA B D A), or CALLSIGN INSTR …"),
-                None => "CALLSIGN INSTRUCTION   e.g.  DLH123 CLR   ·   RWY 09   ·   ARR 8".into(),
+                None => "CALLSIGN INSTRUCTION   e.g.  DLH123 CLR   ·   DEPRWY 19L   ·   ARR 8".into(),
             };
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.cmd)
