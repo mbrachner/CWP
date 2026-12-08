@@ -14,7 +14,7 @@ cargo run --release                         # Oslo Gardermoen (switch airports i
 cargo run --release -- path/to/airport.json # your own layout
 ```
 
-On Linux you need the usual X11/Wayland and GL/Vulkan libraries (e.g. `libxkbcommon-x11-0`).
+On Linux you need the usual X11/Wayland and GL/Vulkan libraries (e.g. `libxkbcommon-x11-0`), and ALSA (`libasound2-dev`) for the microphone.
 
 ### In the browser (WebAssembly)
 
@@ -57,6 +57,33 @@ selected aircraft; several instructions can be chained (`DLH123 LU CTO`). Case-i
 
 Session commands: `RWY 09` (one runway for everything), `DEPRWY 01L` / `ARRRWY 01R` (segregated runways), `ARR [nm]` (spawn arrival on final), `DEP` (spawn
 departure), `SPEED 4`, `PAUSE`.
+
+## Voice clearances
+
+Hold **F12** (or the **🎙 PTT** button left of the command line), speak the clearance, release. The clip goes to the
+[AssemblyAI](https://www.assemblyai.com/) synchronous transcription API in a single request (`universal-3-5-pro`
+model). Then the transcript is turned into a command and run, so the aircraft reads it back in the log:
+
+| You say | Becomes |
+|---------|---------|
+| "Lufthansa 452, cleared to Munich via GM 1 B departure, squawk 4512" | `DLH452 CLR` |
+| "Speedbird 45 Kilo, push back approved" | `BAW45K PUSH` |
+| "Lufthansa 452, taxi to holding point Alpha 1 via Romeo, Papa, Delta" | `DLH452 TAXI A1 VIA R P D` |
+| "Scandinavian 1234, runway 01R, cleared to land" | `SAS1234 CTL` |
+| "Speedbird 45K, line up and wait … cleared for take-off" | `BAW45K LU CTO` |
+
+Callsigns are recognised by airline telephony designator (Lufthansa, Speedbird, Air France, KLM, Easy, Ryanair, Swiss,
+Austrian, Scandinavian, Eurowings, Iberia, Air Portugal) or spelled ICAO code, digits spoken or written, ICAO
+spelling alphabet. Without a recognised callsign the selected aircraft is addressed. Each request carries context
+built from the live situation (`src/voice.rs`):
+
+- `prompt`: the tower and airport, ICAO phraseology and the transcription format, runways in use, holding points,
+  taxiways, and every aircraft on frequency with its spoken callsign, phase and pending request (selected one first);
+- `keyterms_prompt` (≤ 100): spoken callsigns of the traffic, airline names, phraseology, runways, holding points, SIDs;
+- `conversation_context`: the last radio exchanges, callsigns in spoken form.
+
+`SAY <text>` on the command line runs typed text through the same parser (also in the browser build, which has no
+microphone support). The API key is in `src/stt.rs`.
 
 ## Traffic behaviour
 
@@ -115,9 +142,11 @@ Taxi routing never uses a runway. Line-up and vacating follow the path between a
 | `src/airport.rs` | Airport model, JSON loader, taxi routing |
 | `src/sim.rs` | Aircraft state machine, pilot behaviour, alerts |
 | `src/command.rs` | Command line parser |
-| `src/ui/` | egui window: radar, strips, log |
+| `src/voice.rs` | Transcript → command, speech-to-text context |
+| `src/stt.rs` | AssemblyAI request (native only) |
+| `src/ui/` | egui window: radar, strips, log, push-to-talk recording |
 
-The core (`geo`, `airport`, `sim`, `command`) has no GUI dependency, and its tests run headless:
+The core (`geo`, `airport`, `sim`, `command`, `voice`, `stt`) has no GUI dependency, and its tests run headless:
 
 ```bash
 cargo test

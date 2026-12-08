@@ -1,10 +1,12 @@
 //! The controller working position window.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod mic;
 mod radar;
 
 use cwp::airport::Airport;
-use cwp::command;
 use cwp::sim::{Aircraft, Kind, Phase, Sim, Who};
+use cwp::{command, voice};
 use egui::{Color32, RichText};
 use radar::{Preset, RadarView};
 
@@ -17,6 +19,25 @@ pub struct CwpApp {
     view: RadarView,
     /// Index into `Airport::BUILTIN`, or None for an airport loaded from a file.
     airport_choice: Option<usize>,
+    /// Last speech-to-text result (message, is error).
+    voice_status: Option<(String, bool)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ptt: Ptt,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const PTT_HINT: &str = "F12/PTT hold to talk · ";
+#[cfg(target_arch = "wasm32")]
+const PTT_HINT: &str = "SAY <phrase> · ";
+
+/// Push-to-talk state: recording while the key or button is held, then one
+/// transcription request on a worker thread.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Ptt {
+    recording: Option<mic::Recording>,
+    pending: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    button_held: bool,
 }
 
 impl CwpApp {
@@ -31,6 +52,9 @@ impl CwpApp {
             focus_cmd: true,
             view: RadarView::default(),
             airport_choice: None,
+            voice_status: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            ptt: Ptt::default(),
         }
     }
 
@@ -53,6 +77,11 @@ impl CwpApp {
     }
 
     fn run(&mut self, line: &str) {
+        // "SAY <transmission>" runs typed text through the speech parser.
+        if let Some(text) = line.trim().strip_prefix("SAY ").or_else(|| line.trim().strip_prefix("say ")) {
+            self.heard(text);
+            return;
+        }
         match command::execute(&mut self.sim, line, self.selected) {
             Ok(id) => {
                 if id.is_some() {
@@ -61,6 +90,69 @@ impl CwpApp {
                 self.cmd_error = None;
             }
             Err(e) => self.cmd_error = Some(e),
+        }
+    }
+
+    /// A transmission from the controller, as text: translate and execute it.
+    fn heard(&mut self, text: &str) {
+        match voice::to_command(&self.sim, text, self.selected) {
+            Ok(cmd) => {
+                self.run(&cmd);
+                let ok = self.cmd_error.is_none();
+                self.voice_status = Some((format!("🎙 \"{}\"  →  {cmd}", text.trim()), !ok));
+            }
+            Err(e) => self.voice_status = Some((format!("🎙 \"{}\"  →  {e}", text.trim()), true)),
+        }
+    }
+
+    /// Push-to-talk: F12 or the PTT button held down records, release transcribes.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn push_to_talk(&mut self, ui: &egui::Ui) {
+        let down = ui.input(|i| i.key_down(egui::Key::F12)) || self.ptt.button_held;
+        if down && self.ptt.recording.is_none() && self.ptt.pending.is_none() {
+            match mic::Recording::start() {
+                Ok(r) => {
+                    self.ptt.recording = Some(r);
+                    self.voice_status = Some(("🎙 transmitting… (release to send)".into(), false));
+                }
+                Err(e) => {
+                    // Only report once per press.
+                    if !matches!(&self.voice_status, Some((m, true)) if *m == e) {
+                        self.voice_status = Some((e, true));
+                    }
+                }
+            }
+        }
+        if !down && let Some(rec) = self.ptt.recording.take() {
+            if rec.seconds() < 0.4 {
+                self.voice_status = Some(("🎙 transmission too short".into(), true));
+            } else {
+                let samples = rec.finish();
+                let ctx = voice::context(&self.sim, self.selected);
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let wav = cwp::stt::wav(&samples, mic::RATE);
+                    let _ = tx.send(cwp::stt::transcribe(&wav, &ctx));
+                });
+                self.ptt.pending = Some(rx);
+                self.voice_status = Some(("🎙 transcribing…".into(), false));
+            }
+        }
+        if let Some(rx) = &self.ptt.pending {
+            match rx.try_recv() {
+                Ok(res) => {
+                    self.ptt.pending = None;
+                    match res {
+                        Ok(text) if text.trim().is_empty() => {
+                            self.voice_status = Some(("🎙 nothing heard".into(), true))
+                        }
+                        Ok(text) => self.heard(&text),
+                        Err(e) => self.voice_status = Some((format!("🎙 {e}"), true)),
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(_) => self.ptt.pending = None,
+            }
         }
     }
 
@@ -166,6 +258,16 @@ impl CwpApp {
     fn bottom(&mut self, ui: &mut egui::Ui) {
         let target = self.selected.and_then(|id| self.sim.get(id)).map(|a| a.callsign.clone());
         ui.horizontal(|ui| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let busy = self.ptt.recording.is_some() || self.ptt.pending.is_some();
+                let label = if self.ptt.recording.is_some() { "● TX" } else { "🎙 PTT" };
+                let btn = egui::Button::new(RichText::new(label).strong()).selected(busy);
+                let resp = ui
+                    .add(btn.sense(egui::Sense::click_and_drag()))
+                    .on_hover_text("Hold to talk (or hold F12), release to send the clearance");
+                self.ptt.button_held = resp.is_pointer_button_down_on();
+            }
             ui.label(RichText::new(target.clone().unwrap_or_else(|| "—".into())).monospace().strong().size(15.0));
             let hint = match &target {
                 Some(cs) => format!("Instruction for {cs} (e.g. TAXI 27 VIA B D A), or CALLSIGN INSTR …"),
@@ -187,13 +289,17 @@ impl CwpApp {
                 self.focus_cmd = true;
             }
         });
+        if let Some((m, err)) = &self.voice_status {
+            let c = if *err { Color32::from_rgb(255, 170, 110) } else { Color32::from_rgb(150, 200, 255) };
+            ui.label(RichText::new(m).monospace().color(c));
+        }
         if let Some(e) = &self.cmd_error {
             ui.label(RichText::new(e).color(Color32::from_rgb(255, 110, 110)));
         } else {
             ui.label(
-                RichText::new(
-                    "F1 CLR · F2 PUSH · F3 TAXI · F4 LU · F5 CTO · F6 CTL · F7 HO · F8 HOLD · F9 CONT · Esc deselect · \
-                     right-click aircraft for menu · drag to pan, scroll to zoom",
+                RichText::new(format!(
+                    "{PTT_HINT}F1 CLR · F2 PUSH · F3 TAXI · F4 LU · F5 CTO · F6 CTL · F7 HO · F8 HOLD · F9 CONT · Esc deselect · \
+                     right-click aircraft for menu · drag to pan, scroll to zoom"),
                 )
                 .weak()
                 .small(),
@@ -332,6 +438,8 @@ impl eframe::App for CwpApp {
             self.selected = None;
         }
         self.hotkeys(ui);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.push_to_talk(ui);
 
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("log").resizable(true).default_size(220.0).show(ui, |ui| self.bottom(ui));
