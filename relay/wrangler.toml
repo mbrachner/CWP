@@ -1,0 +1,8 @@
+name = "cwp-relay"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+# Pages that may use the relay: GitHub Pages, and a local build (scripts/build-web.sh).
+ALLOWED_ORIGINS = "https://mbrachner.github.io,http://localhost:8080"

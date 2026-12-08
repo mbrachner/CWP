@@ -4,9 +4,6 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use std::sync::{Arc, Mutex};
 
-/// Sample rate sent to the speech service.
-pub const RATE: u32 = 16_000;
-
 pub struct Recording {
     _stream: cpal::Stream,
     samples: Arc<Mutex<Vec<f32>>>,
@@ -36,7 +33,12 @@ impl Recording {
         let rate = self.rate;
         let src = std::mem::take(&mut *self.samples.lock().unwrap());
         drop(self);
-        resample(&src, rate, RATE).into_iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16).collect()
+        cwp::stt::to_pcm16(&src, rate)
+    }
+
+    /// Errors after starting (only the browser reports these).
+    pub fn error(&self) -> Option<String> {
+        None
     }
 
     pub fn seconds(&self) -> f32 {
@@ -67,23 +69,4 @@ where
         None,
     )
     .map_err(|e| format!("microphone: {e}"))
-}
-
-/// Linear-interpolation resampling (speech only needs to be intelligible).
-fn resample(src: &[f32], from: u32, to: u32) -> Vec<f32> {
-    if from == to || src.is_empty() {
-        return src.to_vec();
-    }
-    let n = (src.len() as u64 * to as u64 / from as u64) as usize;
-    let step = from as f64 / to as f64;
-    (0..n)
-        .map(|i| {
-            let x = i as f64 * step;
-            let k = x as usize;
-            let f = (x - k as f64) as f32;
-            let a = src[k.min(src.len() - 1)];
-            let b = src[(k + 1).min(src.len() - 1)];
-            a + (b - a) * f
-        })
-        .collect()
 }

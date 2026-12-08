@@ -27,7 +27,28 @@ python3 -m http.server -d web/dist 8080            # then open http://localhost:
 
 `web/dist` (`index.html`, `cwp.js`, `cwp_bg.wasm`) is a static site you can host anywhere. The web
 build includes all built-in airports and needs WebGL2 or WebGPU. Function keys work as hotkeys; the page
-stops the browser's own F1–F9 actions.
+stops the browser's own F1–F9 and F12 actions.
+
+For voice in a local build, set `CWP_RELAY_URL` when building (or enter it in the ⚙ window next to PTT).
+
+### Deployment: GitHub Pages + voice relay on Cloudflare Workers
+
+The browser cannot hold the AssemblyAI key, so it sends speech to a small relay (`relay/`, a Cloudflare Worker)
+that checks a shared password and the page's origin, adds the key and forwards the request. Every push to `main`
+runs `.github/workflows/deploy.yml`, which deploys the relay and then builds the browser version with the relay's
+address and publishes it to GitHub Pages.
+
+One-time setup:
+
+1. Cloudflare: create an API token from the **Edit Cloudflare Workers** template, and note your account id.
+2. GitHub → Settings → Secrets and variables → Actions, add the secrets `CLOUDFLARE_API_TOKEN`,
+   `CLOUDFLARE_ACCOUNT_ID`, `ASSEMBLYAI_API_KEY` and `RELAY_PASSWORD` (a long random string, e.g. `openssl rand -base64 24`).
+3. GitHub → Settings → Pages → Source: **GitHub Actions**.
+4. Run the workflow (Actions → Deploy → Run workflow, or push).
+
+Open the Pages site, hold **F12** or **PTT**, and enter the relay password once (kept in the browser's local
+storage). The relay only answers pages from `ALLOWED_ORIGINS` in `relay/wrangler.toml` and rejects requests over
+2.5 MB. `node relay/test.mjs` tests it.
 
 ## The screen
 
@@ -82,8 +103,9 @@ built from the live situation (`src/voice.rs`):
 - `keyterms_prompt` (≤ 100): spoken callsigns of the traffic, airline names, phraseology, runways, holding points, SIDs;
 - `conversation_context`: the last radio exchanges, callsigns in spoken form.
 
-`SAY <text>` on the command line runs typed text through the same parser (also in the browser build, which has no
-microphone support). The API key is in `src/stt.rs`.
+`SAY <text>` on the command line runs typed text through the same parser. The desktop build calls AssemblyAI
+directly with the key in `src/stt.rs`; the browser build goes through the relay (see Deployment) and contains no
+key.
 
 ## Traffic behaviour
 
@@ -143,7 +165,8 @@ Taxi routing never uses a runway. Line-up and vacating follow the path between a
 | `src/sim.rs` | Aircraft state machine, pilot behaviour, alerts |
 | `src/command.rs` | Command line parser |
 | `src/voice.rs` | Transcript → command, speech-to-text context |
-| `src/stt.rs` | AssemblyAI request (native only) |
+| `src/stt.rs` | AssemblyAI request (desktop: direct, browser: via relay) |
+| `relay/` | Cloudflare Worker that adds the API key for the browser |
 | `src/ui/` | egui window: radar, strips, log, push-to-talk recording |
 
 The core (`geo`, `airport`, `sim`, `command`, `voice`, `stt`) has no GUI dependency, and its tests run headless:

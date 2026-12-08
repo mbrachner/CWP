@@ -5,6 +5,5 @@ pub mod airport;
 pub mod command;
 pub mod geo;
 pub mod sim;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod stt;
 pub mod voice;

@@ -18,7 +18,7 @@
 <script>
   // Keep the function keys for the CWP hotkeys instead of browser help/search/reload.
   window.addEventListener("keydown", (e) => {
-    if (/^F[1-9]$/.test(e.key)) e.preventDefault();
+    if (/^F([1-9]|12)$/.test(e.key)) e.preventDefault();
   }, { capture: true });
 </script>
 <script type="module">

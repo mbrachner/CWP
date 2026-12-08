@@ -140,11 +140,11 @@ const MAX_PROMPT: usize = 6000;
 /// Build the transcription context from the current traffic situation.
 pub fn context(sim: &Sim, selected: Option<u32>) -> SttContext {
     let ap = &sim.airport;
-    let tower = format!("{} Tower", sim.tower_name());
+    let tower = sim.tower_name();
 
     // Prompt: who is speaking, the phraseology, and what is going on right now.
     let mut p = format!(
-        "This is a single radio transmission by the air traffic controller at {tower}, {} airport ({}). \
+        "This is a single radio transmission by the air traffic controller at {tower}, {} ({}). \
          It is spoken in English using ICAO standard phraseology and addresses exactly one aircraft by its \
          radio callsign: the airline telephony designator followed by digits and possibly letters of the ICAO \
          spelling alphabet (for example \"Lufthansa 4 5 2\" or \"Speedbird 4 5 Kilo\"). \
@@ -444,6 +444,7 @@ fn runway(toks: &[Tok], names: &[String]) -> Option<(String, usize)> {
 /// The callsign is looked up among the aircraft on frequency; without one the
 /// selected aircraft is used. Instructions are kept in the order spoken.
 pub fn to_command(sim: &Sim, text: &str, selected: Option<u32>) -> Result<String, String> {
+    let text = text.trim();
     let toks = tokenize(text);
     if toks.is_empty() {
         return Err("nothing heard".into());

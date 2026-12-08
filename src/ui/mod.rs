@@ -2,6 +2,9 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod mic;
+#[cfg(target_arch = "wasm32")]
+#[path = "mic_web.rs"]
+mod mic;
 mod radar;
 
 use cwp::airport::Airport;
@@ -21,23 +24,43 @@ pub struct CwpApp {
     airport_choice: Option<usize>,
     /// Last speech-to-text result (message, is error).
     voice_status: Option<(String, bool)>,
-    #[cfg(not(target_arch = "wasm32"))]
     ptt: Ptt,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 const PTT_HINT: &str = "F12/PTT hold to talk · ";
-#[cfg(target_arch = "wasm32")]
-const PTT_HINT: &str = "SAY <phrase> · ";
+
+type Pending = std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>;
 
 /// Push-to-talk state: recording while the key or button is held, then one
 /// transcription request on a worker thread.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Ptt {
     recording: Option<mic::Recording>,
-    pending: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    pending: Option<Pending>,
     button_held: bool,
+    /// Browser build: relay address and password, and whether to show their window.
+    #[cfg(target_arch = "wasm32")]
+    relay: Relay,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+struct Relay {
+    url: String,
+    password: String,
+    open: bool,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Relay {
+    /// Built-in address (set by the deploy workflow), unless changed in the browser.
+    fn load() -> Self {
+        let url = mic::load("cwp_relay_url").or(option_env!("CWP_RELAY_URL").map(str::to_string)).unwrap_or_default();
+        Self { url, password: mic::load("cwp_relay_password").unwrap_or_default(), open: false }
+    }
+    fn ready(&self) -> bool {
+        !self.url.trim().is_empty() && !self.password.is_empty()
+    }
 }
 
 impl CwpApp {
@@ -55,6 +78,8 @@ impl CwpApp {
             voice_status: None,
             #[cfg(not(target_arch = "wasm32"))]
             ptt: Ptt::default(),
+            #[cfg(target_arch = "wasm32")]
+            ptt: Ptt { relay: Relay::load(), ..Default::default() },
         }
     }
 
@@ -106,10 +131,14 @@ impl CwpApp {
     }
 
     /// Push-to-talk: F12 or the PTT button held down records, release transcribes.
-    #[cfg(not(target_arch = "wasm32"))]
     fn push_to_talk(&mut self, ui: &egui::Ui) {
         let down = ui.input(|i| i.key_down(egui::Key::F12)) || self.ptt.button_held;
         if down && self.ptt.recording.is_none() && self.ptt.pending.is_none() {
+            #[cfg(target_arch = "wasm32")]
+            if !self.ptt.relay.ready() {
+                self.ptt.relay.open = true;
+                return;
+            }
             match mic::Recording::start() {
                 Ok(r) => {
                     self.ptt.recording = Some(r);
@@ -123,37 +152,88 @@ impl CwpApp {
                 }
             }
         }
+        if let Some(e) = self.ptt.recording.as_ref().and_then(|r| r.error()) {
+            self.ptt.recording = None;
+            self.voice_status = Some((format!("🎙 {e}"), true));
+        }
         if !down && let Some(rec) = self.ptt.recording.take() {
             if rec.seconds() < 0.4 {
-                self.voice_status = Some(("🎙 transmission too short".into(), true));
+                self.voice_status = Some(("🎙 transmission too short (or microphone not ready yet)".into(), true));
             } else {
-                let samples = rec.finish();
+                let wav = cwp::stt::wav(&rec.finish(), cwp::stt::RATE);
                 let ctx = voice::context(&self.sim, self.selected);
-                let (tx, rx) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    let wav = cwp::stt::wav(&samples, mic::RATE);
-                    let _ = tx.send(cwp::stt::transcribe(&wav, &ctx));
-                });
-                self.ptt.pending = Some(rx);
+                let slot: Pending = Default::default();
+                self.send(wav, ctx, slot.clone());
+                self.ptt.pending = Some(slot);
                 self.voice_status = Some(("🎙 transcribing…".into(), false));
             }
         }
-        if let Some(rx) = &self.ptt.pending {
-            match rx.try_recv() {
-                Ok(res) => {
-                    self.ptt.pending = None;
-                    match res {
-                        Ok(text) if text.trim().is_empty() => {
-                            self.voice_status = Some(("🎙 nothing heard".into(), true))
-                        }
-                        Ok(text) => self.heard(&text),
-                        Err(e) => self.voice_status = Some((format!("🎙 {e}"), true)),
+        let done = self.ptt.pending.as_ref().and_then(|p| p.lock().ok()?.take());
+        if let Some(res) = done {
+            self.ptt.pending = None;
+            match res {
+                Ok(text) if text.trim().is_empty() => self.voice_status = Some(("🎙 nothing heard".into(), true)),
+                Ok(text) => self.heard(&text),
+                Err(e) => {
+                    #[cfg(target_arch = "wasm32")]
+                    if e.contains("error 401") {
+                        self.ptt.relay.open = true;
                     }
+                    self.voice_status = Some((format!("🎙 {e}"), true));
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(_) => self.ptt.pending = None,
             }
         }
+    }
+
+    /// One transcription request; the result lands in `slot`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn send(&self, wav: Vec<u8>, ctx: voice::SttContext, slot: Pending) {
+        std::thread::spawn(move || {
+            let res = cwp::stt::transcribe(&wav, &ctx);
+            if let Ok(mut s) = slot.lock() {
+                *s = Some(res);
+            }
+        });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn send(&self, wav: Vec<u8>, ctx: voice::SttContext, slot: Pending) {
+        let (url, password) = (self.ptt.relay.url.trim().to_string(), self.ptt.relay.password.clone());
+        wasm_bindgen_futures::spawn_local(async move {
+            let res = cwp::stt::transcribe_via_relay(&url, &password, &wav, &ctx).await;
+            if let Ok(mut s) = slot.lock() {
+                *s = Some(res);
+            }
+        });
+    }
+
+    /// Browser build: where to send speech, and the relay password.
+    #[cfg(target_arch = "wasm32")]
+    fn relay_window(&mut self, ctx: &egui::Context) {
+        let r = &mut self.ptt.relay;
+        let mut open = r.open;
+        let mut save = false;
+        egui::Window::new("Voice relay").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label("Speech is transcribed through your relay, which holds the AssemblyAI key.");
+            egui::Grid::new("relay").num_columns(2).show(ui, |ui| {
+                ui.label("Relay URL");
+                ui.add(egui::TextEdit::singleline(&mut r.url).desired_width(320.0).hint_text("https://….workers.dev"));
+                ui.end_row();
+                ui.label("Password");
+                let resp = ui.add(egui::TextEdit::singleline(&mut r.password).password(true).desired_width(320.0));
+                save |= resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                ui.end_row();
+            });
+            ui.label(RichText::new("Kept in this browser's local storage.").weak().small());
+            save |= ui.button("Save").clicked();
+        });
+        if save {
+            mic::save("cwp_relay_url", r.url.trim());
+            mic::save("cwp_relay_password", &r.password);
+            open = false;
+            self.focus_cmd = true;
+        }
+        self.ptt.relay.open = open;
     }
 
     fn hotkeys(&mut self, ui: &egui::Ui) {
@@ -258,7 +338,6 @@ impl CwpApp {
     fn bottom(&mut self, ui: &mut egui::Ui) {
         let target = self.selected.and_then(|id| self.sim.get(id)).map(|a| a.callsign.clone());
         ui.horizontal(|ui| {
-            #[cfg(not(target_arch = "wasm32"))]
             {
                 let busy = self.ptt.recording.is_some() || self.ptt.pending.is_some();
                 let label = if self.ptt.recording.is_some() { "● TX" } else { "🎙 PTT" };
@@ -267,6 +346,10 @@ impl CwpApp {
                     .add(btn.sense(egui::Sense::click_and_drag()))
                     .on_hover_text("Hold to talk (or hold F12), release to send the clearance");
                 self.ptt.button_held = resp.is_pointer_button_down_on();
+                #[cfg(target_arch = "wasm32")]
+                if ui.small_button("⚙").on_hover_text("Voice relay settings").clicked() {
+                    self.ptt.relay.open = true;
+                }
             }
             ui.label(RichText::new(target.clone().unwrap_or_else(|| "—".into())).monospace().strong().size(15.0));
             let hint = match &target {
@@ -438,8 +521,11 @@ impl eframe::App for CwpApp {
             self.selected = None;
         }
         self.hotkeys(ui);
-        #[cfg(not(target_arch = "wasm32"))]
         self.push_to_talk(ui);
+        #[cfg(target_arch = "wasm32")]
+        if self.ptt.relay.open {
+            self.relay_window(ui.ctx());
+        }
 
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("log").resizable(true).default_size(220.0).show(ui, |ui| self.bottom(ui));
