@@ -16,6 +16,19 @@ cargo run --release -- path/to/airport.json # your own layout
 
 On Linux you need the usual X11/Wayland and GL/Vulkan libraries (e.g. `libxkbcommon-x11-0`).
 
+### In the browser (WebAssembly)
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130   # must match wasm-bindgen in Cargo.lock
+./scripts/build-web.sh
+python3 -m http.server -d web/dist 8080            # then open http://localhost:8080
+```
+
+`web/dist` (`index.html`, `cwp.js`, `cwp_bg.wasm`) is a static site you can host anywhere. The web
+build uses the demo airport and needs WebGL2 or WebGPU. Function keys work as hotkeys; the page
+stops the browser's own F1–F9 actions.
+
 ## The screen
 
 | Area | What it shows |

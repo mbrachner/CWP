@@ -20,10 +20,7 @@ pub struct CwpApp {
 impl CwpApp {
     pub fn new(cc: &eframe::CreationContext<'_>, airport: Airport) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Dark);
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(1);
+        let seed = random_seed();
         Self {
             sim: Sim::with_scenario(airport, seed),
             selected: None,
@@ -279,6 +276,16 @@ fn strip(ui: &mut egui::Ui, sim: &Sim, a: &Aircraft, selected: &mut Option<u32>)
         },
     );
     out
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn random_seed() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn random_seed() -> u64 {
+    (js_sys::Math::random() * u64::MAX as f64) as u64
 }
 
 impl eframe::App for CwpApp {

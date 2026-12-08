@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CWP Tower</title>
+<meta name="claude:search" content="A tower controller working position simulator running in the browser. You act as aerodrome controller, giving clearances, pushback, taxi, take-off and landing instructions to simulated traffic on a ground radar display with electronic flight strips and a command line. Similar to air traffic control training simulators.">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #181e22; }
+  canvas#cwp_canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+  #status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+            color: #9fb3bd; font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 24px; }
+</style>
+</head>
+<body>
+<canvas id="cwp_canvas"></canvas>
+<div id="status">Loading tower position…</div>
+<script>
+  // Keep the function keys for the CWP hotkeys instead of browser help/search/reload.
+  window.addEventListener("keydown", (e) => {
+    if (/^F[1-9]$/.test(e.key)) e.preventDefault();
+  }, { capture: true });
+</script>
+<script type="module">
+  import init from "./cwp.js";
+  init().catch((e) => {
+    document.getElementById("status").textContent = "CWP failed to load: " + e;
+  });
+</script>
+</body>
+</html>
