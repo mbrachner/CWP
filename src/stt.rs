@@ -10,11 +10,20 @@ use crate::voice::SttContext;
 /// Sample rate of the clips sent for transcription.
 pub const RATE: u32 = 16_000;
 
-// NOTE: the key is in the source because the repository is private.
-// Remove it (or rotate it) before the repository is made public.
-// It is compiled into the desktop build only, never into the browser build.
+/// Environment variable holding the AssemblyAI key for the desktop build (the
+/// same name as the GitHub secret the relay is deployed with).
 #[cfg(not(target_arch = "wasm32"))]
-pub const API_KEY: &str = "464c4da0e64642b5b0e93384343af3c8";
+pub const KEY_VAR: &str = "ASSEMBLYAI_API_KEY";
+
+/// The AssemblyAI key, read from the environment when it is needed.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn api_key() -> Result<String, String> {
+    match std::env::var(KEY_VAR) {
+        Ok(k) if !k.trim().is_empty() => Ok(k.trim().to_string()),
+        _ => Err(format!("set {KEY_VAR} to your AssemblyAI key to use voice")),
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub const ENDPOINT: &str = "https://sync.assemblyai.com/v1/transcribe/live";
 #[cfg(not(target_arch = "wasm32"))]
@@ -129,6 +138,7 @@ pub fn parse_response(status: u16, text: &str) -> Result<String, String> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn transcribe(wav: &[u8], ctx: &SttContext) -> Result<String, String> {
     use std::time::Duration;
+    let key = api_key()?;
     let boundary = boundary(wav);
     let body = multipart(&boundary, &config_json(ctx), wav);
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -138,7 +148,7 @@ pub fn transcribe(wav: &[u8], ctx: &SttContext) -> Result<String, String> {
         .into();
     let mut resp = agent
         .post(ENDPOINT)
-        .header("authorization", API_KEY)
+        .header("authorization", &key)
         .header("X-AAI-Model", MODEL)
         .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
         .send(&body[..])

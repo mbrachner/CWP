@@ -139,6 +139,15 @@ impl CwpApp {
                 self.ptt.relay.open = true;
                 return;
             }
+            // Desktop: no point recording without a key.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Err(e) = cwp::stt::api_key() {
+                let e = format!("🎙 {e}");
+                if !matches!(&self.voice_status, Some((m, true)) if *m == e) {
+                    self.voice_status = Some((e, true));
+                }
+                return;
+            }
             match mic::Recording::start() {
                 Ok(r) => {
                     self.ptt.recording = Some(r);

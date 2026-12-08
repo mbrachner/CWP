@@ -14,6 +14,12 @@ cargo run --release                         # Oslo Gardermoen (switch airports i
 cargo run --release -- path/to/airport.json # your own layout
 ```
 
+For voice clearances, set your AssemblyAI key first (`$env:ASSEMBLYAI_API_KEY = "…"` in PowerShell):
+
+```bash
+export ASSEMBLYAI_API_KEY=…
+```
+
 On Linux you need the usual X11/Wayland and GL/Vulkan libraries (e.g. `libxkbcommon-x11-0`), and ALSA (`libasound2-dev`) for the microphone.
 
 ### In the browser (WebAssembly)
@@ -104,8 +110,8 @@ built from the live situation (`src/voice.rs`):
 - `conversation_context`: the last radio exchanges, callsigns in spoken form.
 
 `SAY <text>` on the command line runs typed text through the same parser. The desktop build calls AssemblyAI
-directly with the key in `src/stt.rs`; the browser build goes through the relay (see Deployment) and contains no
-key.
+directly with the key from the `ASSEMBLYAI_API_KEY` environment variable (the same name as the GitHub secret);
+the browser build goes through the relay (see Deployment). Neither has a key in its code.
 
 ## Traffic behaviour
 
