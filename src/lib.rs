@@ -6,4 +6,5 @@ pub mod command;
 pub mod geo;
 pub mod sim;
 pub mod stt;
+pub mod tts;
 pub mod voice;

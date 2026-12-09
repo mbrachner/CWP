@@ -21,7 +21,7 @@ web-sys = { version = "0.3", features = [
   "Window", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Storage", "Location",
   "Navigator", "MediaDevices", "MediaStream", "MediaStreamTrack", "MediaStreamConstraints",
   "AudioContext", "BaseAudioContext", "AudioNode", "AudioDestinationNode", "MediaStreamAudioSourceNode",
-  "ScriptProcessorNode", "AudioProcessingEvent", "AudioBuffer",
+  "ScriptProcessorNode", "AudioProcessingEvent", "AudioBuffer", "AudioBufferSourceNode", "AudioScheduledSourceNode",
   "Request", "RequestInit", "Response", "Headers",
 ] }
 

@@ -1,0 +1,204 @@
+//! Pilot voices: every pilot transmission in the radio log is synthesised with
+//! ElevenLabs and played in order, one voice per aircraft.
+
+#[cfg(not(target_arch = "wasm32"))]
+use super::speaker::Speaker;
+#[cfg(target_arch = "wasm32")]
+use super::speaker_web::Speaker;
+use cwp::sim::{Sim, Who};
+use cwp::{tts, voice};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+type Slot<T> = Arc<Mutex<Option<Result<T, String>>>>;
+
+/// At most this many transmissions waiting to be spoken; later ones are skipped.
+const MAX_QUEUE: usize = 4;
+
+/// Where requests go: ElevenLabs directly (desktop) or the relay (browser).
+pub struct Conn {
+    #[cfg(target_arch = "wasm32")]
+    pub url: String,
+    #[cfg(target_arch = "wasm32")]
+    pub password: String,
+}
+
+impl Conn {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check(&self) -> Result<(), String> {
+        tts::api_key().map(|_| ())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn check(&self) -> Result<(), String> {
+        if self.url.trim().is_empty() || self.password.is_empty() {
+            Err("set the voice relay (⚙ next to PTT) for pilot voices".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn voices(&self, slot: Slot<Vec<String>>) {
+        std::thread::spawn(move || fill(&slot, tts::voices()));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn speak(&self, text: String, voice: String, slot: Slot<Vec<f32>>) {
+        std::thread::spawn(move || fill(&slot, tts::synthesize(&text, &voice)));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn voices(&self, slot: Slot<Vec<String>>) {
+        let (url, pw) = (self.url.clone(), self.password.clone());
+        wasm_bindgen_futures::spawn_local(async move { fill(&slot, tts::voices_via_relay(&url, &pw).await) });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn speak(&self, text: String, voice: String, slot: Slot<Vec<f32>>) {
+        let (url, pw) = (self.url.clone(), self.password.clone());
+        wasm_bindgen_futures::spawn_local(async move {
+            fill(&slot, tts::synthesize_via_relay(&url, &pw, &text, &voice).await)
+        });
+    }
+}
+
+fn fill<T>(slot: &Slot<T>, value: Result<T, String>) {
+    if let Ok(mut s) = slot.lock() {
+        *s = Some(value);
+    }
+}
+
+fn take<T>(slot: &Slot<T>) -> Option<Result<T, String>> {
+    slot.lock().ok()?.take()
+}
+
+fn done<T>(slot: &Slot<T>) -> bool {
+    slot.lock().map(|s| s.is_some()).unwrap_or(true)
+}
+
+#[derive(Default)]
+pub struct PilotVoices {
+    pub enabled: bool,
+    /// Last problem, shown under the command line.
+    pub status: Option<String>,
+    voices: Option<Vec<String>>,
+    voices_slot: Option<Slot<Vec<String>>>,
+    /// Log entries already handled.
+    seen: usize,
+    queue: VecDeque<Slot<Vec<f32>>>,
+    speaker: Option<Speaker>,
+    clips: u64,
+}
+
+impl PilotVoices {
+    pub fn new(enabled: bool, sim: &Sim) -> Self {
+        Self { enabled, seen: sim.log.len(), ..Default::default() }
+    }
+
+    /// Start or stop speaking; nothing said before this is spoken.
+    pub fn set_enabled(&mut self, on: bool, sim: &Sim) {
+        self.enabled = on;
+        self.status = None;
+        self.seen = sim.log.len();
+        self.queue.clear();
+    }
+
+    /// Call every frame. `transmitting`: the controller is talking, so wait.
+    pub fn update(&mut self, sim: &Sim, transmitting: bool, conn: &Conn) {
+        let len = sim.log.len();
+        if !self.enabled {
+            self.seen = len;
+            self.queue.clear();
+            return;
+        }
+        self.seen = self.seen.min(len); // a new airport resets the log
+        if let Err(e) = conn.check() {
+            self.status = Some(e);
+            self.enabled = false;
+            return;
+        }
+
+        // The account's voices, once. Until they are known, hold the transmissions.
+        if self.voices.is_none() {
+            match &self.voices_slot {
+                None => {
+                    let slot: Slot<Vec<String>> = Default::default();
+                    conn.voices(slot.clone());
+                    self.voices_slot = Some(slot);
+                    return;
+                }
+                Some(slot) => match take(slot) {
+                    None => return,
+                    Some(Ok(v)) => self.voices = Some(v),
+                    Some(Err(e)) => {
+                        if is_auth_error(&e) {
+                            self.status = Some(e);
+                            self.enabled = false;
+                            self.voices_slot = None;
+                            return;
+                        }
+                        // Cannot list voices (e.g. a key without that permission): one voice for all.
+                        self.status = Some(format!("{e} (using one voice for all pilots)"));
+                        self.voices = Some(Vec::new());
+                    }
+                },
+            }
+        }
+        let voices = self.voices.as_deref().unwrap_or_default();
+
+        for e in &sim.log[self.seen..] {
+            let Who::Pilot(cs) = &e.who else { continue };
+            if self.queue.len() >= MAX_QUEUE {
+                continue; // falling behind: skip rather than talk minutes late
+            }
+            let mut text = voice::speakable(&e.text);
+            text.truncate(text.char_indices().nth(tts::MAX_TEXT).map(|(i, _)| i).unwrap_or(text.len()));
+            let slot: Slot<Vec<f32>> = Default::default();
+            conn.speak(text, tts::pick_voice(cs, voices).to_string(), slot.clone());
+            self.queue.push_back(slot);
+        }
+        self.seen = len;
+
+        // Play in order, one at a time, never over the controller.
+        if transmitting || self.speaker.as_ref().is_some_and(Speaker::busy) {
+            return;
+        }
+        while self.queue.front().is_some_and(done) {
+            let slot = self.queue.pop_front().unwrap();
+            match take(&slot) {
+                Some(Ok(samples)) => {
+                    if self.speaker.is_none() {
+                        match Speaker::new() {
+                            Ok(s) => self.speaker = Some(s),
+                            Err(e) => {
+                                self.status = Some(e);
+                                self.enabled = false;
+                                return;
+                            }
+                        }
+                    }
+                    self.clips += 1;
+                    let radio = tts::radio_effect(&samples, tts::RATE, self.clips);
+                    if let Some(s) = &mut self.speaker {
+                        s.play(&radio, tts::RATE);
+                    }
+                    self.status = None;
+                    return;
+                }
+                Some(Err(e)) => {
+                    if is_auth_error(&e) {
+                        self.enabled = false;
+                        self.queue.clear();
+                    }
+                    self.status = Some(e);
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+fn is_auth_error(e: &str) -> bool {
+    e.contains("error 401") || e.contains("error 403")
+}

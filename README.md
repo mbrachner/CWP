@@ -14,13 +14,16 @@ cargo run --release                         # Oslo Gardermoen (switch airports i
 cargo run --release -- path/to/airport.json # your own layout
 ```
 
-For voice clearances, set your AssemblyAI key first (`$env:ASSEMBLYAI_API_KEY = "…"` in PowerShell):
+For voice clearances and pilot voices, set your AssemblyAI and ElevenLabs keys first (in PowerShell:
+`$env:ASSEMBLYAI_API_KEY = "…"`):
 
 ```bash
 export ASSEMBLYAI_API_KEY=…
+export ELEVENLABS_API_KEY=…
 ```
 
-On Linux you need the usual X11/Wayland and GL/Vulkan libraries (e.g. `libxkbcommon-x11-0`), and ALSA (`libasound2-dev`) for the microphone.
+On Linux you need the usual X11/Wayland and GL/Vulkan libraries (e.g. `libxkbcommon-x11-0`), and ALSA (`libasound2-dev`) for
+the microphone and speaker.
 
 ### In the browser (WebAssembly)
 
@@ -39,8 +42,8 @@ For voice in a local build, set `CWP_RELAY_URL` when building (or enter it in th
 
 ### Deployment: GitHub Pages + voice relay on Cloudflare Workers
 
-The browser cannot hold the AssemblyAI key, so it sends speech to a small relay (`relay/`, a Cloudflare Worker)
-that checks a shared password and the page's origin, adds the key and forwards the request. Every push to `main`
+The browser cannot hold API keys, so it sends speech and pilot text to a small relay (`relay/`, a Cloudflare Worker)
+that checks a shared password and the page's origin, adds the AssemblyAI or ElevenLabs key and forwards the request. Every push to `main`
 runs `.github/workflows/deploy.yml`, which deploys the relay and then builds the browser version with the relay's
 address and publishes it to GitHub Pages.
 
@@ -48,13 +51,14 @@ One-time setup:
 
 1. Cloudflare: create an API token from the **Edit Cloudflare Workers** template, and note your account id.
 2. GitHub → Settings → Secrets and variables → Actions, add the secrets `CLOUDFLARE_API_TOKEN`,
-   `CLOUDFLARE_ACCOUNT_ID`, `ASSEMBLYAI_API_KEY` and `RELAY_PASSWORD` (a long random string, e.g. `openssl rand -base64 24`).
+   `CLOUDFLARE_ACCOUNT_ID`, `ASSEMBLYAI_API_KEY`, `RELAY_PASSWORD` (a long random string, e.g. `openssl rand -base64 24`)
+   and, for pilot voices, `ELEVENLABS_API_KEY` (optional: without it the relay deploys without pilot voices).
 3. GitHub → Settings → Pages → Source: **GitHub Actions**.
 4. Run the workflow (Actions → Deploy → Run workflow, or push).
 
 Open the Pages site, hold **F12** or **PTT**, and enter the relay password once (kept in the browser's local
-storage). The relay only answers pages from `ALLOWED_ORIGINS` in `relay/wrangler.toml` and rejects requests over
-2.5 MB. `node relay/test.mjs` tests it.
+storage). The relay only answers pages from `ALLOWED_ORIGINS` in `relay/wrangler.toml`, rejects audio over 2.5 MB
+and text over 400 characters. `node relay/test.mjs` tests it.
 
 ## The screen
 
@@ -112,6 +116,22 @@ built from the live situation (`src/voice.rs`):
 `SAY <text>` on the command line runs typed text through the same parser. The desktop build calls AssemblyAI
 directly with the key from the `ASSEMBLYAI_API_KEY` environment variable (the same name as the GitHub secret);
 the browser build goes through the relay (see Deployment). Neither has a key in its code.
+
+## Pilot voices
+
+With **🔊 Pilot voices** on (top bar), every pilot transmission in the radio log is spoken with
+[ElevenLabs](https://elevenlabs.io/) text to speech (`eleven_flash_v2_5`):
+
+- the text is rewritten the way a pilot says it (`src/voice.rs`, `speakable`): "Cleared LOWW NUBOS3E, runway 01L,
+  squawk 4103, TAP967." becomes "Cleared Vienna NUBOS three Echo, runway zero one left, squawk four one zero three,
+  Air Portugal niner six seven.";
+- each aircraft keeps its own voice, picked from the English premade voices of your ElevenLabs account;
+- the audio is band-limited and slightly overdriven to sound like VHF radio, with a squelch tail;
+- transmissions play in order and never over the controller: while you hold PTT they wait. If more than four are
+  waiting, later ones are skipped rather than spoken minutes late.
+
+The desktop build reads the key from `ELEVENLABS_API_KEY` and is on by default when it is set; the browser build
+uses the relay (`/speak`, `/voices`) and turns on once the relay password is saved.
 
 ## Traffic behaviour
 
@@ -172,10 +192,11 @@ Taxi routing never uses a runway. Line-up and vacating follow the path between a
 | `src/command.rs` | Command line parser |
 | `src/voice.rs` | Transcript → command, speech-to-text context |
 | `src/stt.rs` | AssemblyAI request (desktop: direct, browser: via relay) |
-| `relay/` | Cloudflare Worker that adds the API key for the browser |
-| `src/ui/` | egui window: radar, strips, log, push-to-talk recording |
+| `src/tts.rs` | ElevenLabs request, voice choice, radio effect |
+| `relay/` | Cloudflare Worker that adds the API keys for the browser |
+| `src/ui/` | egui window: radar, strips, log, push-to-talk recording, pilot voice playback |
 
-The core (`geo`, `airport`, `sim`, `command`, `voice`, `stt`) has no GUI dependency, and its tests run headless:
+The core (`geo`, `airport`, `sim`, `command`, `voice`, `stt`, `tts`) has no GUI dependency, and its tests run headless:
 
 ```bash
 cargo test

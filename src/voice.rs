@@ -609,6 +609,142 @@ fn taxi(t: &[Tok], runways: &[String], holds: &[String], taxiways: &[String], st
     (cmd, i)
 }
 
+// ---------------------------------------------------------------------------
+// Pilot transmission → text for speech synthesis
+// ---------------------------------------------------------------------------
+
+/// Destinations as pilots say them.
+const PLACES: &[(&str, &str)] = &[
+    ("EDDM", "Munich"),
+    ("EGLL", "Heathrow"),
+    ("LFPG", "Charles de Gaulle"),
+    ("EHAM", "Amsterdam"),
+    ("LOWW", "Vienna"),
+    ("LSZH", "Zurich"),
+    ("EKCH", "Copenhagen"),
+    ("ESSA", "Arlanda"),
+    ("LEMD", "Madrid"),
+    ("LIRF", "Rome"),
+    ("EPWA", "Warsaw"),
+    ("EBBR", "Brussels"),
+    ("ENGM", "Gardermoen"),
+];
+
+/// Aircraft types as pilots say them.
+const TYPE_NAMES: &[(&str, &str)] = &[
+    ("A320", "Airbus three twenty"),
+    ("A20N", "Airbus three twenty neo"),
+    ("A321", "Airbus three twenty one"),
+    ("B738", "Boeing seven three seven"),
+    ("B38M", "Boeing seven three seven max"),
+    ("E190", "Embraer one ninety"),
+    ("CRJ9", "C R J nine hundred"),
+    ("AT76", "A T R seventy two"),
+    ("A333", "Airbus three thirty"),
+    ("B789", "Boeing seven eight seven"),
+];
+
+/// Digits one by one, the radio way ("4103" → "four one zero three").
+fn digit_words(d: &str) -> String {
+    d.chars().filter(char::is_ascii_digit).map(spell).collect::<Vec<_>>().join(" ")
+}
+
+/// A callsign fully in words: "DLH452" → "Lufthansa four five two",
+/// "BAW45K" → "Speedbird four five Kilo".
+pub fn callsign_words(cs: &str) -> String {
+    let (code, rest) = cs.split_at(cs.len().min(3));
+    let mut parts = vec![match telephony(code) {
+        Some(t) => title(t),
+        None => code.chars().map(spell).collect::<Vec<_>>().join(" "),
+    }];
+    parts.extend(rest.chars().map(spell));
+    parts.join(" ")
+}
+
+fn looks_like_callsign(w: &str) -> bool {
+    let b = w.as_bytes();
+    b.len() >= 4
+        && b.len() <= 8
+        && b[..3].iter().all(u8::is_ascii_uppercase)
+        && b[3].is_ascii_digit()
+        && telephony(&w[..3]).is_some()
+        && b[3..].iter().all(u8::is_ascii_alphanumeric)
+}
+
+/// One word of a pilot transmission, as it should be spoken.
+fn speak_word(w: &str, prev: &str, next: &str) -> String {
+    if looks_like_callsign(w) {
+        return callsign_words(w);
+    }
+    if let Some((_, p)) = PLACES.iter().find(|(c, _)| *c == w) {
+        return p.to_string();
+    }
+    if let Some((_, t)) = TYPE_NAMES.iter().find(|(c, _)| *c == w) {
+        return t.to_string();
+    }
+    match w {
+        "ft" => return "feet".into(),
+        "m" if prev.chars().all(|c| c.is_ascii_digit()) => return "metres".into(),
+        _ => {}
+    }
+    if w.chars().all(|c| c.is_ascii_digit() || c == '.') && w.chars().any(|c| c.is_ascii_digit()) {
+        // Frequencies: "120.455" → "one two zero decimal four five five"
+        if let Some((a, b)) = w.split_once('.') {
+            return format!("{} decimal {}", digit_words(a), digit_words(b));
+        }
+        if next == "miles" || next == "m" {
+            return w.to_string(); // "7 miles", "1800 m": read as a number
+        }
+        if w.len() >= 4 && w.ends_with("000") {
+            return format!("{} thousand", digit_words(&w[..w.len() - 3]));
+        }
+        return digit_words(w);
+    }
+    if w.chars().any(|c| c.is_ascii_digit()) && w.chars().all(|c| c.is_ascii_alphanumeric()) {
+        // Runways, holding points, SIDs, stands: "01L", "A1", "NUBOS3E", "171L".
+        if prev.eq_ignore_ascii_case("runway") {
+            return spoken_designator(w).to_lowercase();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        let mut letters = String::new();
+        let flush = |letters: &mut String, parts: &mut Vec<String>| {
+            if letters.len() >= 3 {
+                parts.push(std::mem::take(letters)); // a name such as NUBOS
+            } else {
+                parts.extend(letters.chars().map(spell));
+                letters.clear();
+            }
+        };
+        for c in w.chars() {
+            if c.is_ascii_alphabetic() {
+                letters.push(c);
+            } else {
+                flush(&mut letters, &mut parts);
+                parts.push(spell(c));
+            }
+        }
+        flush(&mut letters, &mut parts);
+        return parts.join(" ");
+    }
+    w.to_string()
+}
+
+/// A pilot transmission from the radio log in words for speech synthesis:
+/// "Cleared LOWW NUBOS3E, runway 01L, squawk 4103, TAP967." →
+/// "Cleared Vienna NUBOS three Echo, runway zero one left, squawk four one zero three, Air Portugal nine six seven."
+pub fn speakable(text: &str) -> String {
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut out = Vec::with_capacity(words.len());
+    for (i, raw) in words.iter().enumerate() {
+        let core = raw.trim_end_matches([',', '.', '?', '!', ';', ':']);
+        let punct = &raw[core.len()..];
+        let bare = |k: usize| words.get(k).map(|w| w.trim_end_matches([',', '.', '?', '!'])).unwrap_or("");
+        let prev = if i > 0 { bare(i - 1) } else { "" };
+        out.push(format!("{}{punct}", speak_word(core, prev, bare(i + 1))));
+    }
+    out.join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -705,5 +841,39 @@ mod tests {
         assert!(c.keyterms.contains(&"holding point Alpha one".to_string()));
         assert!(c.conversation.iter().any(|l| l.contains("Lufthansa 452")));
         assert!(!c.conversation.iter().any(|l| l.contains("DLH452")));
+    }
+
+    #[test]
+    fn pilot_lines_are_speakable() {
+        let cases = [
+            (
+                "Cleared LOWW NUBOS3E, runway 01L, squawk 4103, TAP967.",
+                "Cleared Vienna NUBOS three Echo, runway zero one left, squawk four one zero three, Air Portugal niner six seven.",
+            ),
+            (
+                "Gardermoen Tower, SAS17, A20N, established ILS runway 01R, 7 miles.",
+                "Gardermoen Tower, Scandinavian one seven, Airbus three twenty neo, established ILS runway zero one right, 7 miles.",
+            ),
+            (
+                "Taxi to holding point A1 runway 01L via R, P, D, BAW45K.",
+                "Taxi to holding point Alpha one runway zero one left via R, P, D, Speedbird four five Kilo.",
+            ),
+            ("120.455, DLH452, bye.", "one two zero decimal four five five, Lufthansa four five two, bye."),
+            (
+                "Gardermoen Tower, EZY88I, passing 4000 ft, still with you?",
+                "Gardermoen Tower, Easy eight eight India, passing four thousand feet, still with you?",
+            ),
+            (
+                "Negative, KLM770 requires more runway than 1800 m from A3.",
+                "Negative, KLM seven seven zero requires more runway than 1800 metres from Alpha three.",
+            ),
+            (
+                "Gardermoen Tower, RYR755, stand 171L, CRJ9, request clearance to EDDM.",
+                "Gardermoen Tower, Ryanair seven five five, stand one seven one Lima, C R J nine hundred, request clearance to Munich.",
+            ),
+        ];
+        for (text, want) in cases {
+            assert_eq!(speakable(text), want);
+        }
     }
 }

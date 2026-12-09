@@ -4,6 +4,7 @@
 #   CLOUDFLARE_API_TOKEN   token with the "Edit Cloudflare Workers" template
 #   CLOUDFLARE_ACCOUNT_ID  your Cloudflare account id
 #   ASSEMBLYAI_API_KEY     the AssemblyAI key (stored as a Worker secret)
+#   ELEVENLABS_API_KEY     the ElevenLabs key for pilot voices (optional, Worker secret)
 #   RELAY_PASSWORD         password the page must send to use the relay
 # Pages: Settings → Pages → Source: GitHub Actions.
 name: Deploy
@@ -29,6 +30,21 @@ jobs:
       - uses: actions/checkout@v7
       - name: Test relay
         run: node relay/test.mjs
+      - name: Choose Worker secrets
+        id: secrets
+        # Only upload the secrets that are set, so a missing optional key does not fail the deploy.
+        run: |
+          {
+            echo "names<<EOF"
+            for n in ASSEMBLYAI_API_KEY ELEVENLABS_API_KEY RELAY_PASSWORD; do
+              if [ -n "${!n}" ]; then echo "$n"; fi
+            done
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+        env:
+          ASSEMBLYAI_API_KEY: ${{ secrets.ASSEMBLYAI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          RELAY_PASSWORD: ${{ secrets.RELAY_PASSWORD }}
       - name: Deploy relay
         id: deploy
         uses: cloudflare/wrangler-action@v4
@@ -36,11 +52,10 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: relay
-          secrets: |
-            ASSEMBLYAI_API_KEY
-            RELAY_PASSWORD
+          secrets: ${{ steps.secrets.outputs.names }}
         env:
           ASSEMBLYAI_API_KEY: ${{ secrets.ASSEMBLYAI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           RELAY_PASSWORD: ${{ secrets.RELAY_PASSWORD }}
 
   pages:

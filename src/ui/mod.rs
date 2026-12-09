@@ -5,12 +5,18 @@ mod mic;
 #[cfg(target_arch = "wasm32")]
 #[path = "mic_web.rs"]
 mod mic;
+mod pilots;
 mod radar;
+#[cfg(not(target_arch = "wasm32"))]
+mod speaker;
+#[cfg(target_arch = "wasm32")]
+mod speaker_web;
 
 use cwp::airport::Airport;
 use cwp::sim::{Aircraft, Kind, Phase, Sim, Who};
 use cwp::{command, voice};
 use egui::{Color32, RichText};
+use pilots::PilotVoices;
 use radar::{Preset, RadarView};
 
 pub struct CwpApp {
@@ -25,6 +31,7 @@ pub struct CwpApp {
     /// Last speech-to-text result (message, is error).
     voice_status: Option<(String, bool)>,
     ptt: Ptt,
+    pilots: PilotVoices,
 }
 
 const PTT_HINT: &str = "F12/PTT hold to talk · ";
@@ -67,8 +74,18 @@ impl CwpApp {
     pub fn new(cc: &eframe::CreationContext<'_>, airport: Airport) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         let seed = random_seed();
+        let sim = Sim::with_scenario(airport, seed);
+        #[cfg(not(target_arch = "wasm32"))]
+        let ptt = Ptt::default();
+        #[cfg(target_arch = "wasm32")]
+        let ptt = Ptt { relay: Relay::load(), ..Default::default() };
+        #[cfg(not(target_arch = "wasm32"))]
+        let voices_on = cwp::tts::api_key().is_ok();
+        #[cfg(target_arch = "wasm32")]
+        let voices_on = ptt.relay.ready();
+        let pilots = PilotVoices::new(voices_on, &sim);
         Self {
-            sim: Sim::with_scenario(airport, seed),
+            sim,
             selected: None,
             cmd: String::new(),
             cmd_error: None,
@@ -76,10 +93,8 @@ impl CwpApp {
             view: RadarView::default(),
             airport_choice: None,
             voice_status: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            ptt: Ptt::default(),
-            #[cfg(target_arch = "wasm32")]
-            ptt: Ptt { relay: Relay::load(), ..Default::default() },
+            ptt,
+            pilots,
         }
     }
 
@@ -96,6 +111,7 @@ impl CwpApp {
                 self.selected = None;
                 self.cmd_error = None;
                 self.view = RadarView::default();
+                self.pilots.set_enabled(self.pilots.enabled, &self.sim);
             }
             Err(e) => self.cmd_error = Some(format!("cannot load airport: {e}")),
         }
@@ -240,6 +256,9 @@ impl CwpApp {
             mic::save("cwp_relay_url", r.url.trim());
             mic::save("cwp_relay_password", &r.password);
             open = false;
+            if !self.pilots.enabled {
+                self.pilots.set_enabled(true, &self.sim);
+            }
             self.focus_cmd = true;
         }
         self.ptt.relay.open = open;
@@ -321,6 +340,14 @@ impl CwpApp {
                 self.cmd_error = Some(e);
             }
             ui.checkbox(&mut s.auto_traffic, "Auto traffic");
+            let mut voices = self.pilots.enabled;
+            if ui
+                .checkbox(&mut voices, "🔊 Pilot voices")
+                .on_hover_text("Speak pilot transmissions (ElevenLabs)")
+                .changed()
+            {
+                self.pilots.set_enabled(voices, s);
+            }
             ui.separator();
             ui.label("View");
             for (p, name) in [(Preset::Ground, "Ground"), (Preset::Tower, "Tower"), (Preset::Approach, "Approach")] {
@@ -384,6 +411,9 @@ impl CwpApp {
         if let Some((m, err)) = &self.voice_status {
             let c = if *err { Color32::from_rgb(255, 170, 110) } else { Color32::from_rgb(150, 200, 255) };
             ui.label(RichText::new(m).monospace().color(c));
+        }
+        if let Some(m) = &self.pilots.status {
+            ui.label(RichText::new(format!("🔊 {m}")).monospace().color(Color32::from_rgb(255, 170, 110)));
         }
         if let Some(e) = &self.cmd_error {
             ui.label(RichText::new(e).color(Color32::from_rgb(255, 110, 110)));
@@ -531,6 +561,13 @@ impl eframe::App for CwpApp {
         }
         self.hotkeys(ui);
         self.push_to_talk(ui);
+        let conn = pilots::Conn {
+            #[cfg(target_arch = "wasm32")]
+            url: self.ptt.relay.url.clone(),
+            #[cfg(target_arch = "wasm32")]
+            password: self.ptt.relay.password.clone(),
+        };
+        self.pilots.update(&self.sim, self.ptt.recording.is_some(), &conn);
         #[cfg(target_arch = "wasm32")]
         if self.ptt.relay.open {
             self.relay_window(ui.ctx());
