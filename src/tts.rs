@@ -8,7 +8,7 @@
 //! relay (`relay/`, routes `/speak` and `/voices`), which holds the key.
 
 /// Low-latency English model; the relay uses the same settings. Unlike `eleven_flash_v2_5`
-/// it reads IPA phoneme tags (`with_pronunciations`); the multilingual model drops those words.
+/// it reads phoneme tags (`with_pronunciations`); the multilingual model drops those words.
 pub const MODEL: &str = "eleven_flash_v2";
 /// 8 kHz 8-bit G.711 μ-law: small to download; the relay asks for the same.
 pub const OUTPUT_FORMAT: &str = "ulaw_8000";
@@ -109,39 +109,62 @@ pub fn pilot_voices(callsign: &str, pool: &[String]) -> Vec<String> {
     out
 }
 
-/// The pronunciation dictionary (`assets/pronunciation.json`): word → IPA.
-pub fn pronunciations() -> &'static [(String, String)] {
-    static DICT: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+/// The pronunciation dictionary (`assets/pronunciation.json`): words and callsign words → ARPAbet.
+pub struct Pronunciations {
+    pub words: Vec<(String, String)>,
+    /// Digits and spelling-alphabet letters, lower case: they join a callsign's tag.
+    pub callsign_words: Vec<(String, String)>,
+}
+
+pub fn pronunciations() -> &'static Pronunciations {
+    static DICT: std::sync::OnceLock<Pronunciations> = std::sync::OnceLock::new();
     DICT.get_or_init(|| {
         let v: serde_json::Value =
             serde_json::from_str(include_str!("../assets/pronunciation.json")).unwrap_or_default();
-        let words = v.get("words").and_then(|w| w.as_object()).cloned().unwrap_or_default();
-        words.into_iter().filter_map(|(k, v)| Some((k, v.as_str()?.to_string()))).collect()
+        let map = |key: &str| -> Vec<(String, String)> {
+            let m = v.get(key).and_then(|w| w.as_object()).cloned().unwrap_or_default();
+            m.into_iter().filter_map(|(k, v)| Some((k, v.as_str()?.to_string()))).collect()
+        };
+        Pronunciations { words: map("words"), callsign_words: map("callsign_words") }
     })
 }
 
-/// Wrap every dictionary word in an IPA phoneme tag:
-/// "contact Flesland Ground" → `contact <phoneme alphabet="ipa" ph="ˈfleːslɑn">Flesland</phoneme> Ground`.
+/// Send dictionary words as phoneme tags. A dictionary word followed by digits and letters
+/// (a callsign: "Lufthansa four five two Kilo") becomes one tag, so the voice does not pause
+/// inside it: `contact Flesland Ground` →
+/// `contact <phoneme alphabet="cmu-arpabet" ph="F L EH1 S L AA0 N">Flesland</phoneme> Ground`.
 pub fn with_pronunciations(text: &str) -> String {
     let dict = pronunciations();
-    let mut out = String::with_capacity(text.len());
-    let mut word = String::new();
-    let flush = |word: &mut String, out: &mut String| {
-        match dict.iter().find(|(w, _)| w == word) {
-            Some((w, ipa)) => out.push_str(&format!("<phoneme alphabet=\"ipa\" ph=\"{ipa}\">{w}</phoneme>")),
-            None => out.push_str(word),
-        }
-        word.clear();
-    };
+    // Words and the text between them.
+    let mut tokens: Vec<(bool, String)> = Vec::new();
     for c in text.chars() {
-        if c.is_alphabetic() {
-            word.push(c);
-        } else {
-            flush(&mut word, &mut out);
-            out.push(c);
+        let alpha = c.is_alphabetic();
+        match tokens.last_mut() {
+            Some((a, t)) if *a == alpha => t.push(c),
+            _ => tokens.push((alpha, c.to_string())),
         }
     }
-    flush(&mut word, &mut out);
+    let lookup = |list: &[(String, String)], w: &str| list.iter().find(|(k, _)| k == w).map(|(_, p)| p.clone());
+    let mut out = String::with_capacity(text.len() * 2);
+    let mut i = 0;
+    while i < tokens.len() {
+        let (alpha, t) = &tokens[i];
+        let Some(ph) = alpha.then(|| lookup(&dict.words, t)).flatten() else {
+            out.push_str(t);
+            i += 1;
+            continue;
+        };
+        let (mut phones, mut shown, mut j) = (vec![ph], t.clone(), i + 1);
+        // Take in following callsign words, separated by single spaces.
+        while j + 1 < tokens.len() && tokens[j].1 == " " && tokens[j + 1].0 {
+            let Some(p) = lookup(&dict.callsign_words, &tokens[j + 1].1.to_lowercase()) else { break };
+            phones.push(p);
+            shown = format!("{shown} {}", tokens[j + 1].1);
+            j += 2;
+        }
+        out.push_str(&format!("<phoneme alphabet=\"cmu-arpabet\" ph=\"{}\">{shown}</phoneme>", phones.join(" ")));
+        i = j;
+    }
     out
 }
 
@@ -484,13 +507,38 @@ mod tests {
         assert_eq!(pilot_voices("XYZ123", &pool).len(), 1);
         assert_eq!(pilot_voices("XYZ123", &[]), vec![FALLBACK_VOICE.to_string()]);
 
-        assert!(pronunciations().len() >= 10);
+        let d = pronunciations();
+        assert!(d.words.len() >= 10 && d.callsign_words.len() == 37);
+        let tag = |ph: &str, w: &str| format!("<phoneme alphabet=\"cmu-arpabet\" ph=\"{ph}\">{w}</phoneme>");
         assert_eq!(
-            with_pronunciations("Lufthansa four, contact Flesland Ground. Lufthansas, Bergenx."),
-            "<phoneme alphabet=\"ipa\" ph=\"ˈlʊfthanza\">Lufthansa</phoneme> four, contact \
-             <phoneme alphabet=\"ipa\" ph=\"ˈfleːslɑn\">Flesland</phoneme> Ground. Lufthansas, Bergenx."
+            with_pronunciations(
+                "Lufthansa four five two Kilo, contact Flesland Ground one two one. Lufthansas, Bergenx."
+            ),
+            format!(
+                "{}, contact {} Ground one two one. Lufthansas, Bergenx.",
+                tag("L UH1 F T HH AA2 N Z AH0 F AO1 R F AY1 V T UW1 K IY1 L OW0", "Lufthansa four five two Kilo"),
+                tag("F L EH1 S L AA0 N", "Flesland")
+            )
         );
-        assert!(with_pronunciations("Widerøe one, Bodø").contains("ph=\"ˈbuːdøː\">Bodø</phoneme>"));
+        assert_eq!(
+            with_pronunciations("Cleared Bodø via OLDAS, Widerøe niner Xray."),
+            format!(
+                "Cleared {} via OLDAS, {}.",
+                tag("B UW1 D ER0", "Bodø"),
+                tag("V IY1 D EH0 R ER0 N AY1 N ER0 EH1 K S R EY2", "Widerøe niner Xray")
+            )
+        );
+        // Every sound is one the model knows.
+        let arpabet = [
+            "AA", "AE", "AH", "AO", "AW", "AY", "B", "CH", "D", "DH", "EH", "ER", "EY", "F", "G", "HH", "IH", "IY",
+            "JH", "K", "L", "M", "N", "NG", "OW", "OY", "P", "R", "S", "SH", "T", "TH", "UH", "UW", "V", "W", "Y", "Z",
+            "ZH",
+        ];
+        for (_, p) in d.words.iter().chain(&d.callsign_words) {
+            for ph in p.split(' ') {
+                assert!(arpabet.contains(&ph.trim_end_matches(['0', '1', '2'])), "{ph} in {p}");
+            }
+        }
     }
 
     #[test]

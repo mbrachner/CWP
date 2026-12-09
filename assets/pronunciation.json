@@ -1,18 +1,31 @@
 {
-  "_comment": "How local names are said in synthesised speech: each word (exact, whole word) is sent to ElevenLabs as an IPA phoneme tag. Needs an English model that reads phoneme tags (eleven_flash_v2).",
+  "_comment": "Pronunciation dictionary for synthesised speech, in CMU ARPAbet (the phoneme set eleven_flash_v2 reads exactly; IPA symbols outside English, such as ø, are dropped by it). Each word below is sent as a phoneme tag. When such a word starts a callsign (Lufthansa four five two), the whole callsign goes into one tag, digits and spelling-alphabet letters from callsign_words included: a phoneme tag followed by plain words makes the voice pause after the tag.",
+  "alphabet": "cmu-arpabet",
   "words": {
-    "Lufthansa": "ˈlʊfthanza",
-    "Widerøe": "ˈviːdərøː",
-    "Flesland": "ˈfleːslɑn",
-    "Bergen": "ˈbærɡən",
-    "Bodø": "ˈbuːdøː",
-    "Tromsø": "ˈtrʊmsøː",
-    "Ålesund": "ˈoːləsʉn",
-    "Gardermoen": "ˈɡɑːrdərmuːən",
-    "Stavanger": "stɑˈvɑŋər",
-    "Trondheim": "ˈtrɔnheɪm",
-    "Haugesund": "ˈhæʉɡəsʉn",
-    "Kirkenes": "ˈçirkəneːs",
-    "Arlanda": "ˈɑːrlanda"
+    "Lufthansa": "L UH1 F T HH AA2 N Z AH0",
+    "Widerøe": "V IY1 D EH0 R ER0",
+    "Flesland": "F L EH1 S L AA0 N",
+    "Bergen": "B AE1 R G AH0 N",
+    "Bodø": "B UW1 D ER0",
+    "Tromsø": "T R UH1 M S ER0",
+    "Ålesund": "OW1 L AH0 S UH0 N",
+    "Gardermoen": "G AA1 R D ER0 M UW2 AH0 N",
+    "Stavanger": "S T AA0 V AA1 NG ER0",
+    "Trondheim": "T R AO1 N HH EY2 M",
+    "Haugesund": "HH AW1 G AH0 S UH0 N",
+    "Kirkenes": "SH IH1 R K AH0 N EY2 S",
+    "Arlanda": "AA1 R L AA0 N D AA0"
+  },
+  "callsign_words": {
+    "zero": "Z IH1 R OW0", "one": "W AH1 N", "two": "T UW1", "three": "TH R IY1", "four": "F AO1 R",
+    "five": "F AY1 V", "six": "S IH1 K S", "seven": "S EH1 V AH0 N", "eight": "EY1 T", "nine": "N AY1 N",
+    "niner": "N AY1 N ER0",
+    "alpha": "AE1 L F AH0", "bravo": "B R AA1 V OW0", "charlie": "CH AA1 R L IY0", "delta": "D EH1 L T AH0",
+    "echo": "EH1 K OW0", "foxtrot": "F AA1 K S T R AA2 T", "golf": "G AA1 L F", "hotel": "HH OW0 T EH1 L",
+    "india": "IH1 N D IY0 AH0", "juliett": "JH UW1 L IY0 EH2 T", "kilo": "K IY1 L OW0", "lima": "L IY1 M AH0",
+    "mike": "M AY1 K", "november": "N OW0 V EH1 M B ER0", "oscar": "AA1 S K ER0", "papa": "P AH0 P AA1",
+    "quebec": "K EH0 B EH1 K", "romeo": "R OW1 M IY0 OW0", "sierra": "S IY0 EH1 R AH0", "tango": "T AE1 NG G OW0",
+    "uniform": "Y UW1 N AH0 F AO2 R M", "victor": "V IH1 K T ER0", "whiskey": "W IH1 S K IY0",
+    "xray": "EH1 K S R EY2", "yankee": "Y AE1 NG K IY0", "zulu": "Z UW1 L UW0"
   }
 }

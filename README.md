@@ -134,9 +134,11 @@ With **🔊 Pilot voices** on (top bar), every pilot transmission in the radio l
   British for Speedbird and easyJet. These are voices from the ElevenLabs voice library (native speakers reading
   English); ElevenLabs adds each to your account's voices the first time it is used. If one cannot be used (for
   example no free voice slot), that pilot falls back to a premade voice;
-- local names are said the local way: `assets/pronunciation.json` is a pronunciation dictionary (word → IPA) for
-  Lufthansa, Widerøe, Flesland, Bergen, Bodø, Tromsø, Ålesund, Gardermoen and more; each word is sent as an IPA
-  phoneme tag. This needs `eleven_flash_v2` (English), as the multilingual models skip phoneme tags;
+- local names are said the local way: `assets/pronunciation.json` is a pronunciation dictionary (word → CMU
+  ARPAbet, the phoneme set the model reads exactly) for Lufthansa, Widerøe, Flesland, Bergen, Bodø, Tromsø, Ålesund,
+  Gardermoen and more; each word is sent as a phoneme tag. A callsign with such a word ("Lufthansa four five two
+  Kilo") is sent as one tag, digits and letters included, because the voice pauses after a tag followed by plain
+  words. This needs `eleven_flash_v2` (English), as the multilingual models skip phoneme tags;
 - instructions you give by clicking (strip buttons, the radar right-click menu, F1–F9) are spoken too, in a
   controller voice of their own (the last voice of the list, which pilots do not use), before the readback.
   Instructions you speak with PTT or type on the command line are not repeated;
