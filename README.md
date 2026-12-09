@@ -120,7 +120,8 @@ the browser build goes through the relay (see Deployment). Neither has a key in 
 ## Pilot voices
 
 With **🔊 Pilot voices** on (top bar), every pilot transmission in the radio log is spoken with
-[ElevenLabs](https://elevenlabs.io/) text to speech (`eleven_flash_v2_5`):
+[ElevenLabs](https://elevenlabs.io/) text to speech (`eleven_flash_v2_5`, fetched as 8 kHz μ-law, `ulaw_8000`: about
+8 KB per second of speech, a sixth of 24 kHz PCM, and nothing the radio filter would keep is lost):
 
 - the text is rewritten the way a pilot says it (`src/voice.rs`, `speakable`): "Cleared LOWW NUBOS3E, runway 01L,
   squawk 4103, TAP967." becomes "Cleared Vienna NUBOS three Echo, runway zero one left, squawk four one zero three,

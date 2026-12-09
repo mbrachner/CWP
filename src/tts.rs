@@ -1,14 +1,18 @@
 //! Pilot voices with the ElevenLabs text-to-speech API.
 //!
 //! Each pilot transmission is turned into speakable text (`voice::speakable`),
-//! synthesised as 24 kHz 16-bit PCM in the voice of that aircraft, and given a
+//! synthesised as 8 kHz μ-law (telephone quality, a sixth of 24 kHz PCM; the radio
+//! filter cuts above 2.7 kHz anyway) in the voice of that aircraft, and given a
 //! radio sound (`radio_effect`). The desktop build calls ElevenLabs directly
 //! with the key from `ELEVENLABS_API_KEY`; the browser build goes through the
 //! relay (`relay/`, routes `/speak` and `/voices`), which holds the key.
 
 /// Low-latency model; the relay uses the same settings.
 pub const MODEL: &str = "eleven_flash_v2_5";
-pub const OUTPUT_FORMAT: &str = "pcm_24000";
+/// 8 kHz 8-bit G.711 μ-law: small to download; the relay asks for the same.
+pub const OUTPUT_FORMAT: &str = "ulaw_8000";
+const FORMAT_RATE: u32 = 8_000;
+/// Rate the clips are processed and played at (`decode_clip` converts to it).
 pub const RATE: u32 = 24_000;
 /// A premade voice, used when the account's voice list cannot be read.
 pub const FALLBACK_VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
@@ -59,6 +63,34 @@ pub fn pick_voice<'a>(callsign: &str, voices: &'a [String]) -> &'a str {
     // FNV-1a
     let h = callsign.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     &voices[(h % voices.len() as u64) as usize]
+}
+
+/// G.711 μ-law bytes → samples in -1..1.
+pub fn ulaw_to_f32(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .iter()
+        .map(|&b| {
+            let u = !b;
+            let t = ((((u & 0x0f) as i32) << 3) + 0x84) << ((u & 0x70) >> 4);
+            let v = if u & 0x80 != 0 { 0x84 - t } else { t - 0x84 };
+            v as f32 / 32768.0
+        })
+        .collect()
+}
+
+/// Linear interpolation to `factor` times the sample rate (the radio filter removes the images).
+pub fn upsample(samples: &[f32], factor: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity(samples.len() * factor);
+    for (i, &a) in samples.iter().enumerate() {
+        let b = samples.get(i + 1).copied().unwrap_or(a);
+        out.extend((0..factor).map(|k| a + (b - a) * k as f32 / factor as f32));
+    }
+    out
+}
+
+/// A clip as ElevenLabs sends it (`OUTPUT_FORMAT`) → samples at `RATE`.
+pub fn decode_clip(bytes: &[u8]) -> Vec<f32> {
+    upsample(&ulaw_to_f32(bytes), (RATE / FORMAT_RATE) as usize)
 }
 
 /// Little-endian 16-bit PCM bytes → samples in -1..1.
@@ -280,7 +312,7 @@ pub fn synthesize(text: &str, voice: &str) -> Result<Vec<f32>, String> {
         return Err(error_text(status, &body));
     }
     let bytes = resp.body_mut().with_config().limit(20_000_000).read_to_vec().map_err(|e| e.to_string())?;
-    Ok(pcm_to_f32(&bytes))
+    Ok(decode_clip(&bytes))
 }
 
 /// Browser build: `GET {relay}/voices` or `POST {relay}/speak`.
@@ -336,7 +368,7 @@ pub async fn synthesize_via_relay(relay: &str, password: &str, text: &str, voice
     if status != 200 {
         return Err(relay_error(status, &bytes));
     }
-    Ok(pcm_to_f32(&bytes))
+    Ok(decode_clip(&bytes))
 }
 
 #[cfg(test)]
@@ -364,6 +396,12 @@ mod tests {
     #[test]
     fn audio() {
         assert_eq!(pcm_to_f32(&[0x00, 0x40, 0x00, 0xc0]), vec![0.5, -0.5]);
+        // μ-law: 0xff/0x7f are silence, 0x80/0x00 the loudest positive/negative values.
+        let u = ulaw_to_f32(&[0xff, 0x7f, 0x80, 0x00]);
+        assert_eq!(&u[..2], &[0.0, 0.0]);
+        assert!((u[2] - 32124.0 / 32768.0).abs() < 1e-6 && (u[3] + 32124.0 / 32768.0).abs() < 1e-6);
+        assert_eq!(upsample(&[0.0, 0.3], 3), vec![0.0, 0.1, 0.2, 0.3, 0.3, 0.3]);
+        assert_eq!(decode_clip(&[0xff; 80]).len(), 240);
         let tone: Vec<f32> = (0..2400).map(|i| (i as f32 * 0.2).sin()).collect();
         let out = radio_effect(&tone, RATE, 7);
         assert!(out.len() > tone.len());

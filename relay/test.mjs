@@ -47,7 +47,7 @@ const speakReq = (body, headers = {}) =>
 r = await relay.fetch(speakReq({ text: "Pushing back, Lufthansa four five two.", voice_id: "JBFqnCBsd6RMkjVDRZzb" }), env);
 assert.equal(r.status, 200);
 assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [1, 2, 3, 4]);
-assert.equal(upstreamReq.url, "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb?output_format=pcm_24000");
+assert.equal(upstreamReq.url, "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb?output_format=ulaw_8000");
 assert.equal(upstreamReq.init.headers["xi-api-key"], "ELKEY");
 const sent = JSON.parse(upstreamReq.init.body);
 assert.equal(sent.model_id, "eleven_flash_v2_5");

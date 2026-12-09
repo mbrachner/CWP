@@ -22,7 +22,7 @@ const MODEL = "universal-3-5-pro";
 const MAX_BYTES = 2_500_000;
 // Text to speech: the same settings as src/tts.rs.
 const TTS_MODEL = "eleven_flash_v2_5";
-const TTS_FORMAT = "pcm_24000";
+const TTS_FORMAT = "ulaw_8000";
 const MAX_TEXT = 400;
 const ROUTES = ["/transcribe", "/speak", "/voices"];
 
