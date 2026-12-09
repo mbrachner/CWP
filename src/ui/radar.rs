@@ -90,92 +90,11 @@ fn label(painter: &egui::Painter, pos: Pos2, text: String, color: Color32, size:
     r
 }
 
-/// A yellow taxiway sign with one panel per name, centred on `pos`. Returns its outline.
-fn sign(painter: &egui::Painter, pos: Pos2, names: &[&str]) -> Rect {
-    let galleys: Vec<_> =
-        names.iter().map(|n| painter.layout_no_wrap(n.to_string(), FontId::monospace(11.0), Color32::BLACK)).collect();
-    let w: f32 = galleys.iter().map(|g| g.size().x + 6.0).sum::<f32>() + (galleys.len().saturating_sub(1)) as f32;
-    let h = galleys.iter().map(|g| g.size().y).fold(0.0, f32::max) + 2.0;
-    let outline = Rect::from_center_size(pos, vec2(w, h));
-    let mut x = outline.left();
-    for g in galleys {
-        let r = Rect::from_min_size(pos2(x, outline.top()), vec2(g.size().x + 6.0, h));
-        painter.rect_filled(r, 1.0, Color32::from_rgb(235, 200, 40));
-        painter.galley(r.min + vec2(3.0, 1.0), g, Color32::BLACK);
-        x = r.right() + 1.0;
-    }
-    outline
-}
-
-/// Taxiway signs at the intersections: one sign centred on each junction, naming
-/// the taxiways that meet there. Junctions of rarely-met taxiways (connectors) go
-/// first; a name is repeated only well away from its last sign, and signs never
-/// overlap. Taxiways that meet no other get a sign on their middle node.
-fn taxiway_signs(painter: &egui::Painter, ap: &cwp::airport::Airport, s: &impl Fn(P) -> Pos2) {
-    const SPACING: f32 = 200.0; // pixels between two signs for the same taxiway
-    let holding: Vec<&str> = ap.nodes.iter().filter(|n| n.kind == NodeKind::Holding).map(|n| n.name.as_str()).collect();
-    // Holding points carry their own label.
-    let named = |t: &str| !t.is_empty() && t != "RWY" && !holding.contains(&t);
-    let mut at: Vec<Vec<&str>> = vec![Vec::new(); ap.nodes.len()];
-    for e in &ap.edges {
-        if named(&e.taxiway) {
-            for n in [e.a, e.b] {
-                if !at[n].contains(&e.taxiway.as_str()) {
-                    at[n].push(&e.taxiway);
-                }
-            }
-        }
-    }
-    let mut count: std::collections::HashMap<&str, usize> = Default::default();
-    let mut junctions: Vec<usize> = (0..at.len()).filter(|&n| at[n].len() >= 2).collect();
-    for &n in &junctions {
-        for t in &at[n] {
-            *count.entry(t).or_default() += 1;
-        }
-    }
-    junctions.sort_by_key(|&n| (at[n].iter().map(|t| count[t]).min().unwrap_or(0), n));
-
-    let mut shown: Vec<(&str, Pos2)> = Vec::new();
-    let mut placed: Vec<Rect> = Vec::new();
-    let clip = painter.clip_rect();
-    for n in junctions {
-        let pos = s(ap.nodes[n].pos);
-        if !clip.contains(pos) {
-            continue;
-        }
-        let mut names: Vec<&str> =
-            at[n].iter().copied().filter(|t| !shown.iter().any(|(u, p)| u == t && p.distance(pos) < SPACING)).collect();
-        if names.is_empty() {
-            continue;
-        }
-        names.sort();
-        let galley_w: f32 = names.iter().map(|t| t.len() as f32 * 7.0 + 7.0).sum();
-        let guess = Rect::from_center_size(pos, vec2(galley_w, 16.0));
-        if placed.iter().any(|r| r.intersects(guess)) {
-            continue;
-        }
-        placed.push(sign(painter, pos, &names).expand(2.0));
-        shown.extend(names.into_iter().map(|t| (t, pos)));
-    }
-
-    // Taxiways without junctions: the node of the taxiway nearest its centre.
-    let mut lonely: Vec<&str> = ap.edges.iter().map(|e| e.taxiway.as_str()).filter(|t| named(t)).collect();
-    lonely.sort();
-    lonely.dedup();
-    for t in lonely.into_iter().filter(|t| !count.contains_key(t)) {
-        let nodes: Vec<usize> = (0..at.len()).filter(|&n| at[n].contains(&t)).collect();
-        let centre = nodes.iter().fold(P::default(), |c, &n| c + ap.nodes[n].pos) * (1.0 / nodes.len() as f32);
-        let Some(&best) =
-            nodes.iter().min_by(|&&x, &&y| ap.nodes[x].pos.dist(centre).total_cmp(&ap.nodes[y].pos.dist(centre)))
-        else {
-            continue;
-        };
-        let pos = s(ap.nodes[best].pos);
-        let guess = Rect::from_center_size(pos, vec2(t.len() as f32 * 7.0 + 7.0, 16.0));
-        if clip.contains(pos) && !placed.iter().any(|r| r.intersects(guess)) {
-            placed.push(sign(painter, pos, &[t]).expand(2.0));
-        }
-    }
+fn sign(painter: &egui::Painter, pos: Pos2, text: &str) {
+    let galley = painter.layout_no_wrap(text.to_string(), FontId::monospace(11.0), Color32::BLACK);
+    let r = Rect::from_center_size(pos, galley.size() + vec2(6.0, 2.0));
+    painter.rect_filled(r, 1.0, Color32::from_rgb(235, 200, 40));
+    painter.galley(r.min + vec2(3.0, 1.0), galley, Color32::BLACK);
 }
 
 /// Draw the radar and handle mouse interaction. Returns a command chosen from the context menu.
@@ -289,7 +208,20 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
             }
             painter.line_segment([s(a.pos), s(b.pos)], Stroke::new(1.0, TWY_LINE));
         }
-        taxiway_signs(&painter, ap, &s);
+        let mut done: Vec<&str> = Vec::new();
+        for e in &ap.edges {
+            if e.taxiway.is_empty() || e.taxiway == "RWY" || done.contains(&e.taxiway.as_str()) {
+                continue;
+            }
+            let longest =
+                ap.edges.iter().filter(|o| o.taxiway == e.taxiway).max_by(|x, y| x.len.total_cmp(&y.len)).unwrap_or(e);
+            done.push(&e.taxiway);
+            let mid = (ap.nodes[longest.a].pos + ap.nodes[longest.b].pos) * 0.5;
+            let named_hp = ap.nodes.iter().any(|n| n.kind == NodeKind::Holding && n.name == e.taxiway);
+            if !named_hp {
+                sign(&painter, s(mid), &e.taxiway);
+            }
+        }
     }
 
     // Holding points and stands.
