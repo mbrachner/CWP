@@ -126,7 +126,9 @@ With **🔊 Pilot voices** on (top bar), every pilot transmission in the radio l
   squawk 4103, TAP967." becomes "Cleared Vienna NUBOS three Echo, runway zero one left, squawk four one zero three,
   Air Portugal niner six seven.";
 - each aircraft keeps its own voice, picked from the English premade voices of your ElevenLabs account;
-- the audio is band-limited and slightly overdriven to sound like VHF radio, with a squelch tail;
+- every clip goes through a VHF radio filter: a carrier click when the pilot keys the mic, the voice squeezed into
+  350–2700 Hz with a nasal mid boost, compressed and overdriven, slightly lo-fi, static and a little fading under
+  it, and a squelch tail when the pilot lets go;
 - transmissions play in order and never over the controller: while you hold PTT they wait. If more than four are
   waiting, later ones are skipped rather than spoken minutes late.
 

@@ -62,31 +62,105 @@ pub fn pcm_to_f32(bytes: &[u8]) -> Vec<f32> {
     bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect()
 }
 
-/// Make a clean voice sound like VHF radio: band-limited to 300–3000 Hz,
-/// slightly overdriven, with a little hiss and a squelch burst at the end.
+/// Second-order IIR section (RBJ audio EQ cookbook).
+struct Biquad {
+    b: [f32; 3],
+    a: [f32; 2],
+    x: [f32; 2],
+    y: [f32; 2],
+}
+
+impl Biquad {
+    fn new(b: [f32; 3], a0: f32, a: [f32; 2]) -> Self {
+        Self { b: b.map(|v| v / a0), a: a.map(|v| v / a0), x: [0.0; 2], y: [0.0; 2] }
+    }
+    fn parts(f: f32, q: f32, rate: f32) -> (f32, f32) {
+        let w = 2.0 * std::f32::consts::PI * f / rate;
+        (w.cos(), w.sin() / (2.0 * q))
+    }
+    fn low_pass(f: f32, q: f32, rate: f32) -> Self {
+        let (c, al) = Self::parts(f, q, rate);
+        Self::new([(1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0], 1.0 + al, [-2.0 * c, 1.0 - al])
+    }
+    fn high_pass(f: f32, q: f32, rate: f32) -> Self {
+        let (c, al) = Self::parts(f, q, rate);
+        Self::new([(1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0], 1.0 + al, [-2.0 * c, 1.0 - al])
+    }
+    fn peak(f: f32, q: f32, gain_db: f32, rate: f32) -> Self {
+        let (c, al) = Self::parts(f, q, rate);
+        let g = 10f32.powf(gain_db / 40.0);
+        Self::new([1.0 + al * g, -2.0 * c, 1.0 - al * g], 1.0 + al / g, [-2.0 * c, 1.0 - al / g])
+    }
+    fn run(&mut self, x: f32) -> f32 {
+        let y = self.b[0] * x + self.b[1] * self.x[0] + self.b[2] * self.x[1]
+            - self.a[0] * self.y[0]
+            - self.a[1] * self.y[1];
+        self.x = [x, self.x[0]];
+        self.y = [y, self.y[0]];
+        y
+    }
+}
+
+/// A chain of sections: the narrow band of an aircraft VHF set.
+fn radio_band(rate: f32) -> Vec<Biquad> {
+    vec![
+        Biquad::high_pass(350.0, 0.71, rate),
+        Biquad::high_pass(350.0, 0.71, rate),
+        Biquad::low_pass(2700.0, 0.71, rate),
+        Biquad::low_pass(2700.0, 0.71, rate),
+        Biquad::peak(1700.0, 1.0, 6.0, rate),
+    ]
+}
+
+/// Make a clean voice sound like VHF radio: a carrier click, the voice squeezed into
+/// 350–2700 Hz with a nasal mid boost, compressed and overdriven, slightly lo-fi, with
+/// static and a little fading under it, and the squelch tail ("kshh") at the end.
 pub fn radio_effect(samples: &[f32], rate: u32, seed: u64) -> Vec<f32> {
-    let rate = rate as f32;
-    let a_hp = (-2.0 * std::f32::consts::PI * 300.0 / rate).exp();
-    let a_lp = (-2.0 * std::f32::consts::PI * 3000.0 / rate).exp();
+    let r = rate as f32;
     let mut rng = crate::geo::Rng::new(seed | 1);
-    let (mut hp_y, mut hp_x, mut lp1, mut lp2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-    let mut filter = |x: f32| {
-        // one-pole high-pass, then two one-pole low-passes
-        hp_y = a_hp * (hp_y + x - hp_x);
-        hp_x = x;
-        lp1 = (1.0 - a_lp) * hp_y + a_lp * lp1;
-        lp2 = (1.0 - a_lp) * lp1 + a_lp * lp2;
-        lp2
-    };
+    let mut band = radio_band(r);
+    let mut out_band = radio_band(r);
     let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs())).max(1e-3);
-    let lead = (0.06 * rate) as usize;
-    let tail = (0.12 * rate) as usize;
-    let mut out = Vec::with_capacity(samples.len() + lead + tail);
-    for i in 0..lead + samples.len() + tail {
-        let voice = if i >= lead && i - lead < samples.len() { samples[i - lead] / peak } else { 0.0 };
-        let hiss = (rng.f32() - 0.5) * if i >= lead + samples.len() { 0.5 } else { 0.03 };
-        let y = filter(voice * 1.8 + hiss);
-        out.push(y.tanh() * 0.8);
+    let lead = (0.08 * r) as usize;
+    let tail = (0.22 * r) as usize;
+    let n = lead + samples.len() + tail;
+    // Compressor envelope: fast attack, slow release.
+    let (att, rel) = ((-1.0 / (0.004 * r)).exp(), (-1.0 / (0.12 * r)).exp());
+    let mut env = 0.0f32;
+    // Lo-fi: hold each value for `hold` samples (about 8 kHz) and round to coarse steps.
+    let hold = ((r / 8000.0).round() as usize).max(1);
+    let mut held = 0.0f32;
+    // Slow random fading of the carrier.
+    let (fade_hz, fade_phase) = (2.0 + rng.f32() * 2.0, rng.f32() * std::f32::consts::TAU);
+    let mut noise_lp = 0.0f32;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / r;
+        let in_voice = i >= lead && i - lead < samples.len();
+        let x = if in_voice { samples[i - lead] / peak } else { 0.0 };
+        // Voice: band-limit, compress, overdrive.
+        let v = band.iter_mut().fold(x, |v, f| f.run(v));
+        env = if v.abs() > env { att * env + (1.0 - att) * v.abs() } else { rel * env + (1.0 - rel) * v.abs() };
+        let gain = 0.5 / env.max(0.05);
+        let v = (v * gain * 3.0).tanh();
+        // Static: always there, louder when the voice pauses; a click at keying, then the squelch tail.
+        let white = rng.f32() * 2.0 - 1.0;
+        noise_lp = 0.6 * noise_lp + 0.4 * white;
+        let static_level = if i < (0.015 * r) as usize {
+            0.9
+        } else if i >= lead + samples.len() {
+            let k = (i - lead - samples.len()) as f32 / tail as f32;
+            if k < 0.85 { 0.45 } else { 0.45 * (1.0 - k) / 0.15 }
+        } else {
+            0.06 + 0.06 * (1.0 - env.min(1.0))
+        };
+        let fade = 1.0 - 0.12 * (0.5 + 0.5 * (2.0 * std::f32::consts::PI * fade_hz * t + fade_phase).sin());
+        let mixed = v * 0.75 * fade + noise_lp * static_level;
+        if i % hold == 0 {
+            held = (mixed * 48.0).round() / 48.0;
+        }
+        let y = out_band.iter_mut().fold(held, |v, f| f.run(v));
+        out.push((y * 1.2).tanh() * 0.8);
     }
     out
 }
@@ -246,6 +320,16 @@ mod tests {
         assert!(out.len() > tone.len());
         assert!(out.iter().all(|s| s.abs() <= 0.8 && s.is_finite()));
         assert!(out.iter().any(|s| s.abs() > 0.2));
+        // Narrow band: a 100 Hz hum and an 8 kHz whistle are mostly removed, 1.5 kHz passes.
+        let level = |f: f32| {
+            let x: Vec<f32> = (0..(RATE as usize))
+                .map(|i| (2.0 * std::f32::consts::PI * f * i as f32 / RATE as f32).sin() * 0.05)
+                .collect();
+            let mut band = radio_band(RATE as f32);
+            let y: Vec<f32> = x.iter().map(|&v| band.iter_mut().fold(v, |v, b| b.run(v))).collect();
+            y[y.len() / 2..].iter().fold(0.0f32, |m, v| m.max(v.abs()))
+        };
+        assert!(level(1500.0) > 0.05 && level(100.0) < 0.005 && level(8000.0) < 0.005);
         let body = request_json("Pushing back, Lufthansa four five two.");
         assert_eq!(body["model_id"], MODEL);
         assert_eq!(body["text"], "Pushing back, Lufthansa four five two.");
