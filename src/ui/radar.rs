@@ -90,41 +90,6 @@ fn label(painter: &egui::Painter, pos: Pos2, text: String, color: Color32, size:
     r
 }
 
-fn sign_size(painter: &egui::Painter, text: &str) -> Vec2 {
-    painter.layout_no_wrap(text.to_string(), FontId::monospace(11.0), Color32::BLACK).size() + vec2(6.0, 2.0)
-}
-
-/// Where a numbered connector taxiway (C1, K2, ...) meets another taxiway: preferably
-/// its parent (C for C1), else any other taxiway; the junction nearest the
-/// connector's middle. None for other names or connectors without a junction.
-fn connector_junction(ap: &cwp::airport::Airport, name: &str) -> Option<usize> {
-    let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
-    if letters.is_empty() || letters.len() == name.len() || !letters.chars().all(|c| c.is_ascii_uppercase()) {
-        return None;
-    }
-    let mut own: Vec<usize> = Vec::new();
-    let mut others: Vec<Vec<&str>> = vec![Vec::new(); ap.nodes.len()];
-    for e in &ap.edges {
-        for n in [e.a, e.b] {
-            if e.taxiway == name {
-                own.push(n);
-            } else if !e.taxiway.is_empty() && e.taxiway != "RWY" {
-                others[n].push(&e.taxiway);
-            }
-        }
-    }
-    if own.is_empty() {
-        return None;
-    }
-    let centre = own.iter().fold(P::default(), |c, &n| c + ap.nodes[n].pos) * (1.0 / own.len() as f32);
-    let nearest = |cands: Vec<usize>| {
-        cands.into_iter().min_by(|&a, &b| ap.nodes[a].pos.dist(centre).total_cmp(&ap.nodes[b].pos.dist(centre)))
-    };
-    let junctions: Vec<usize> = own.iter().copied().filter(|&n| !others[n].is_empty()).collect();
-    let parent: Vec<usize> = junctions.iter().copied().filter(|&n| others[n].contains(&letters)).collect();
-    nearest(parent).or_else(|| nearest(junctions))
-}
-
 fn sign(painter: &egui::Painter, pos: Pos2, text: &str) {
     let galley = painter.layout_no_wrap(text.to_string(), FontId::monospace(11.0), Color32::BLACK);
     let r = Rect::from_center_size(pos, galley.size() + vec2(6.0, 2.0));
@@ -244,8 +209,6 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
             painter.line_segment([s(a.pos), s(b.pos)], Stroke::new(1.0, TWY_LINE));
         }
         let mut done: Vec<&str> = Vec::new();
-        // Numbered connectors (C1, K2, ...) at their junction, several per junction side by side.
-        let mut at_junction: Vec<(usize, &str)> = Vec::new();
         for e in &ap.edges {
             if e.taxiway.is_empty() || e.taxiway == "RWY" || done.contains(&e.taxiway.as_str()) {
                 continue;
@@ -255,22 +218,8 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
             done.push(&e.taxiway);
             let mid = (ap.nodes[longest.a].pos + ap.nodes[longest.b].pos) * 0.5;
             let named_hp = ap.nodes.iter().any(|n| n.kind == NodeKind::Holding && n.name == e.taxiway);
-            if named_hp {
-                continue;
-            }
-            match connector_junction(ap, &e.taxiway) {
-                Some(n) => at_junction.push((n, &e.taxiway)),
-                None => sign(&painter, s(mid), &e.taxiway),
-            }
-        }
-        at_junction.sort();
-        for group in at_junction.chunk_by(|a, b| a.0 == b.0) {
-            let c = s(ap.nodes[group[0].0].pos);
-            let widths: Vec<f32> = group.iter().map(|(_, t)| sign_size(&painter, t).x).collect();
-            let mut x = c.x - (widths.iter().sum::<f32>() + 2.0 * (widths.len() - 1) as f32) / 2.0;
-            for ((_, t), w) in group.iter().zip(widths) {
-                sign(&painter, pos2(x + w / 2.0, c.y), t);
-                x += w + 2.0;
+            if !named_hp {
+                sign(&painter, s(mid), &e.taxiway);
             }
         }
     }
