@@ -124,7 +124,8 @@ With **🔊 Pilot voices** on (top bar), every pilot transmission in the radio l
 
 - the text is rewritten the way a pilot says it (`src/voice.rs`, `speakable`): "Cleared LOWW NUBOS3E, runway 01L,
   squawk 4103, TAP967." becomes "Cleared Vienna NUBOS three Echo, runway zero one left, squawk four one zero three,
-  Air Portugal niner six seven.";
+  Air Portugal niner six seven."; taxiways named by one letter use the phonetic alphabet ("via B, W" is
+  "via Bravo, Whiskey");
 - each aircraft keeps its own voice, picked from the English premade voices of your ElevenLabs account;
 - instructions you give by clicking (strip buttons, the radar right-click menu, F1–F9) are spoken too, in a
   controller voice of their own (the last voice of the list, which pilots do not use), before the readback.

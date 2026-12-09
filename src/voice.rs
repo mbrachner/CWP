@@ -711,8 +711,13 @@ fn speak_word(w: &str, prev: &str, next: &str) -> String {
         let kt = if kt.is_empty() { "0" } else { kt };
         return format!("{} degrees, {} knots", digit_words(d), digit_words(kt));
     }
+    // Taxiways named by one letter: "via B, W" → "via Bravo, Whiskey" ("I" is the pronoun).
+    if w.len() == 1 && w != "I" && w.chars().all(|c| c.is_ascii_uppercase()) {
+        return spell(w.chars().next().unwrap());
+    }
     match w {
         "ft" => return "feet".into(),
+        "RWY" => return "runway".into(),
         "m" if prev.chars().all(|c| c.is_ascii_digit()) => return "metres".into(),
         _ => {}
     }
@@ -793,6 +798,22 @@ mod tests {
         };
         s.aircraft.iter_mut().find(|a| a.id == id).unwrap().callsign = cs.into();
         id
+    }
+
+    #[test]
+    fn taxi_clearances_spell_taxiways() {
+        assert_eq!(
+            speakable("SAS123, taxi to holding point A3 runway 17 via B, W, A."),
+            "Scandinavian one two three, taxi to holding point Alpha three runway one seven via Bravo, Whiskey, Alpha."
+        );
+        assert_eq!(
+            speakable("Taxi to stand 28 via L BLUE, Y, NAX45."),
+            "Taxi to stand two eight via Lima BLUE, Yankee, Norwegian four five."
+        );
+        assert_eq!(
+            speakable("NAX45, go around, I say again, go around."),
+            "Norwegian four five, go around, I say again, go around."
+        );
     }
 
     #[test]
@@ -897,7 +918,7 @@ mod tests {
             ),
             (
                 "Taxi to holding point A1 runway 01L via R, P, D, BAW45K.",
-                "Taxi to holding point Alpha one runway zero one left via R, P, D, Speedbird four five Kilo.",
+                "Taxi to holding point Alpha one runway zero one left via Romeo, Papa, Delta, Speedbird four five Kilo.",
             ),
             ("120.455, DLH452, bye.", "one two zero decimal four five five, Lufthansa four five two, bye."),
             (
