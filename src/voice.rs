@@ -22,6 +22,10 @@ const TELEPHONY: &[(&str, &[&str])] = &[
     ("EWG", &["eurowings", "euro wings"]),
     ("IBE", &["iberia"]),
     ("TAP", &["air portugal"]),
+    ("NAX", &["norwegian", "nor shuttle"]),
+    ("WIF", &["wideroe", "widerøe", "vidaroe"]),
+    ("FIN", &["finnair", "finn air"]),
+    ("NSZ", &["rednose", "red nose"]),
 ];
 
 const NATO: &[&str] = &[
@@ -628,6 +632,18 @@ const PLACES: &[(&str, &str)] = &[
     ("EPWA", "Warsaw"),
     ("EBBR", "Brussels"),
     ("ENGM", "Gardermoen"),
+    ("ENBR", "Bergen"),
+    ("ENZV", "Stavanger"),
+    ("ENVA", "Trondheim"),
+    ("ENTC", "Tromso"),
+    ("ENBO", "Bodo"),
+    ("ENAL", "Aalesund"),
+    ("ENHD", "Haugesund"),
+    ("ENKR", "Kirkenes"),
+    ("EDDF", "Frankfurt"),
+    ("EFHK", "Helsinki"),
+    ("LEPA", "Palma"),
+    ("LEAL", "Alicante"),
 ];
 
 /// Aircraft types as pilots say them.
@@ -642,6 +658,9 @@ const TYPE_NAMES: &[(&str, &str)] = &[
     ("AT76", "A T R seventy two"),
     ("A333", "Airbus three thirty"),
     ("B789", "Boeing seven eight seven"),
+    ("DH8D", "Dash eight"),
+    ("E295", "Embraer one ninety five E two"),
+    ("A332", "Airbus three thirty"),
 ];
 
 /// Digits one by one, the radio way ("4103" → "four one zero three").

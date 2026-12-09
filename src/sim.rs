@@ -1,6 +1,6 @@
 //! Traffic simulation: aircraft, their flight phases and pilot behaviour.
 
-use crate::airport::{Airport, NodeId, NodeKind, RunwayEnd};
+use crate::airport::{Airport, NodeId, NodeKind, RunwayEnd, Traffic};
 use crate::geo::{FT, KT, NM, P, Rng, angle_diff, turn_toward};
 use std::collections::VecDeque;
 
@@ -239,6 +239,8 @@ enum Ev {
 const AIRLINES: &[&str] = &["DLH", "BAW", "AFR", "KLM", "EZY", "RYR", "SWR", "AUA", "SAS", "EWG", "IBE", "TAP"];
 const DESTS: &[&str] =
     &["EDDM", "EGLL", "LFPG", "EHAM", "LOWW", "LSZH", "EKCH", "ESSA", "LEMD", "LIRF", "EPWA", "EBBR"];
+/// Types flown when the airport names none.
+const DEFAULT_TYPES: &[&str] = &["A320", "A20N", "A321", "B738", "B38M", "E190", "CRJ9", "AT76", "A333", "B789"];
 /// ICAO type, wake category, wingspan in metres.
 const TYPES: &[(&str, char, f32)] = &[
     ("A320", 'M', 35.8),
@@ -251,6 +253,9 @@ const TYPES: &[(&str, char, f32)] = &[
     ("AT76", 'M', 27.1),
     ("A333", 'H', 60.3),
     ("B789", 'H', 60.1),
+    ("DH8D", 'M', 28.4),
+    ("E295", 'M', 35.1),
+    ("A332", 'H', 60.3),
 ];
 const SID_FIXES: &[&str] = &["KERAX", "LOTIM", "NUBOS", "RAVEN", "TISKO"];
 
@@ -421,7 +426,14 @@ impl Sim {
     /// Pick an aircraft type and a free stand it fits on.
     fn type_and_stand(&mut self) -> Option<((&'static str, char, f32), NodeId)> {
         for _ in 0..8 {
-            let t = *self.rng.pick(TYPES);
+            let names = &self.airport.traffic.types;
+            let own: Vec<_> = TYPES.iter().filter(|t| names.iter().any(|n| n == t.0)).copied().collect();
+            let pool: Vec<_> = if own.is_empty() {
+                TYPES.iter().filter(|t| DEFAULT_TYPES.contains(&t.0)).copied().collect()
+            } else {
+                own
+            };
+            let t = *self.rng.pick(&pool);
             if let Some(s) = self.free_stand(t.2) {
                 return Some((t, s));
             }
@@ -429,9 +441,23 @@ impl Sim {
         None
     }
 
+    /// A random name from the airport's traffic list, or from the defaults if it has none.
+    fn pick_name(&mut self, list: fn(&Traffic) -> &Vec<String>, default: &[&str]) -> String {
+        let own = list(&self.airport.traffic);
+        if own.is_empty() {
+            self.rng.pick(default).to_string()
+        } else {
+            let i = self.rng.below(own.len());
+            list(&self.airport.traffic)[i].clone()
+        }
+    }
+
     fn new_callsign(&mut self, airline: Option<&str>) -> String {
         loop {
-            let al = airline.map(str::to_string).unwrap_or_else(|| self.rng.pick(AIRLINES).to_string());
+            let al = match airline {
+                Some(a) => a.to_string(),
+                None => self.pick_name(|t| &t.airlines, AIRLINES),
+            };
             let num = 10 + self.rng.below(990);
             let cs = if self.rng.f32() < 0.3 {
                 let l = (b'A' + self.rng.below(26) as u8) as char;
@@ -468,7 +494,7 @@ impl Sim {
         let id = self.next_id;
         self.next_id += 1;
         let callsign = self.new_callsign(None);
-        let other = self.rng.pick(DESTS).to_string();
+        let other = self.pick_name(|t| &t.destinations, DESTS);
         let (adep, ades) = match kind {
             Kind::Departure => (self.airport.icao.clone(), other),
             Kind::Arrival => (other, self.airport.icao.clone()),
@@ -587,7 +613,7 @@ impl Sim {
         }
         let end = self.airport.runway_end(&self.dep_runway).ok_or("no departure runway")?;
         let suffix = if end.dir.x < 0.0 { 'W' } else { 'E' };
-        let fix = *self.rng.pick(SID_FIXES);
+        let fix = self.pick_name(|t| &t.sid_fixes, SID_FIXES);
         let sid = format!("{fix}{}{suffix}", 1 + self.rng.below(3));
         let sq = self.new_squawk();
         let delay = self.rng.range(15.0, 45.0);
@@ -912,7 +938,7 @@ impl Sim {
         let Some(i) = self.aircraft.iter().position(|a| a.id == id) else { return };
         let airline: String = self.aircraft[i].callsign.chars().take(3).collect();
         let cs = self.new_callsign(Some(&airline));
-        let dest = self.rng.pick(DESTS).to_string();
+        let dest = self.pick_name(|t| &t.destinations, DESTS);
         let delay = self.rng.range(10.0, 40.0);
         let icao = self.airport.icao.clone();
         let rwy = self.dep_runway.clone();
@@ -1345,6 +1371,39 @@ mod tests {
         assert!(s.airport.runway_at(s.get(arr).unwrap().pos, 5.0).is_none(), "arrival should be clear of 01R");
         s.takeoff(dep).unwrap();
         run_until(&mut s, dep, Phase::Airborne, 200.0);
+        s.taxi(arr, None, &[]).unwrap();
+        run_until(&mut s, arr, Phase::Parked, 1500.0);
+    }
+
+    #[test]
+    fn enbr_single_runway_cycle() {
+        let ap = Airport::from_json(include_str!("../assets/airports/enbr.json")).unwrap();
+        let mut s = Sim::new(ap, 5);
+        s.auto_traffic = false;
+        assert_eq!((s.dep_runway.as_str(), s.arr_runway.as_str()), ("35", "35"));
+        assert_eq!(s.tower_name(), "Flesland Tower");
+        // Departure from A9, then an arrival on the same runway that taxis in.
+        let dep = s.spawn_departure(Some(1.0)).unwrap();
+        let a = s.get(dep).unwrap();
+        assert!(s.airport.traffic.types.contains(&a.actype), "{}", a.actype);
+        assert!(s.airport.traffic.destinations.contains(&a.ades), "{}", a.ades);
+        assert!(s.airport.traffic.airlines.iter().any(|al| a.callsign.starts_with(al.as_str())), "{}", a.callsign);
+        s.clearance(dep).unwrap();
+        let fix = s.get(dep).unwrap().sid.clone().unwrap();
+        assert!(s.airport.traffic.sid_fixes.iter().any(|f| fix.starts_with(f.as_str())), "{fix}");
+        s.pushback(dep).unwrap();
+        run_until(&mut s, dep, Phase::ReadyTaxi, 300.0);
+        s.taxi(dep, None, &[]).unwrap();
+        run_until(&mut s, dep, Phase::HoldingShort, 1500.0);
+        assert_eq!(s.airport.nodes[s.get(dep).unwrap().node.unwrap()].name, "A9");
+        s.line_up(dep).unwrap();
+        run_until(&mut s, dep, Phase::LinedUp, 200.0);
+        s.takeoff(dep).unwrap();
+        run_until(&mut s, dep, Phase::Airborne, 200.0);
+        let arr = s.spawn_arrival(4.0).unwrap();
+        s.land(arr).unwrap();
+        run_until(&mut s, arr, Phase::Vacated, 600.0);
+        assert_eq!(s.stats.go_arounds, 0);
         s.taxi(arr, None, &[]).unwrap();
         run_until(&mut s, arr, Phase::Parked, 1500.0);
     }

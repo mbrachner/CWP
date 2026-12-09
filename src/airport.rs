@@ -54,6 +54,20 @@ struct SignDef {
     y: f32,
 }
 
+/// Traffic of the airport's scenario. Empty lists use the simulator's defaults.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Traffic {
+    /// ICAO airline designators for callsigns.
+    pub airlines: Vec<String>,
+    /// ICAO codes of the other airports.
+    pub destinations: Vec<String>,
+    /// ICAO aircraft types (must be known to the simulator).
+    pub types: Vec<String>,
+    /// First fixes of the standard departures.
+    pub sid_fixes: Vec<String>,
+}
+
 #[derive(Deserialize)]
 struct RunwayEndDef {
     name: String,
@@ -87,6 +101,9 @@ struct AirportDef {
     /// Taxiway sign positions (e.g. from the AIP aerodrome chart).
     #[serde(default)]
     signs: Vec<SignDef>,
+    /// Airlines, destinations, types and SIDs of the traffic.
+    #[serde(default)]
+    traffic: Traffic,
     runways: Vec<RunwayDef>,
     nodes: Vec<NodeDef>,
     edges: Vec<EdgeDef>,
@@ -161,6 +178,8 @@ pub struct Airport {
     pub radar_up: f32,
     /// Taxiway signs at fixed positions: text and place. Taxiways without one get an automatic sign.
     pub signs: Vec<(String, P)>,
+    /// Traffic mix of the scenario.
+    pub traffic: Traffic,
     pub runways: Vec<Runway>,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
@@ -224,6 +243,7 @@ impl Airport {
             default_arrival: def.arrival_runway,
             radar_up: def.radar_up_heading.unwrap_or(0.0).rem_euclid(360.0),
             signs: def.signs.into_iter().map(|s| (s.text, P::new(s.x, s.y))).collect(),
+            traffic: def.traffic,
             runways,
             nodes,
             edges,
@@ -293,6 +313,7 @@ impl Airport {
     /// Built-in airports: (file name, JSON).
     pub const BUILTIN: &'static [(&'static str, &'static str)] = &[
         ("ENGM Oslo Gardermoen", include_str!("../assets/airports/engm.json")),
+        ("ENBR Bergen Flesland", include_str!("../assets/airports/enbr.json")),
         ("ZZDF Demo Field", include_str!("../assets/airports/demo.json")),
     ];
 
@@ -558,6 +579,40 @@ mod tests {
         Airport::from_json(include_str!("../assets/airports/engm.json")).unwrap()
     }
 
+    fn enbr() -> Airport {
+        Airport::from_json(include_str!("../assets/airports/enbr.json")).unwrap()
+    }
+
+    #[test]
+    fn enbr_loads() {
+        let ap = enbr();
+        assert_eq!((ap.icao.as_str(), ap.radio_name.as_str()), ("ENBR", "Flesland"));
+        assert_eq!(ap.runways.len(), 1);
+        assert!(ap.stands().len() >= 30);
+        assert_eq!(ap.traffic.sid_fixes.len(), 7);
+        // 35 points to the right of the screen (north on the right).
+        let rel = crate::geo::angle_diff(ap.runway_end("35").unwrap().heading, ap.radar_up + 90.0);
+        assert!(rel.abs() < 1.0, "{rel}");
+    }
+
+    #[test]
+    fn enbr_full_length_and_every_stand() {
+        let ap = enbr();
+        for (rwy, hp) in [("17", "A1"), ("35", "A9")] {
+            let end = ap.runway_end(rwy).unwrap();
+            let h = ap.holding_for_end(&end).unwrap();
+            assert_eq!(ap.nodes[h].name, hp, "runway {rwy}");
+            assert!(ap.remaining_from(h, &end) > 2700.0);
+            for s in ap.stands() {
+                let entry = ap.stand_entry(s).unwrap_or_else(|| panic!("stand {} has no entry", ap.nodes[s].name));
+                assert!(ap.route(entry, h, &[]).is_some(), "stand {} cannot taxi to {rwy}", ap.nodes[s].name);
+                assert!(ap.pushback_path(s).is_some(), "stand {} cannot push back", ap.nodes[s].name);
+            }
+            let (path, _) = ap.exit_ahead(&end, end.threshold + end.dir * 1500.0, 15.0).unwrap();
+            assert!(ap.runway_at(ap.nodes[*path.last().unwrap()].pos, 5.0).is_none(), "{rwy}: exit ends on the runway");
+        }
+    }
+
     #[test]
     fn engm_radar_shows_runways_horizontally() {
         let ap = Airport::from_json(Airport::BUILTIN[0].1).unwrap();
@@ -572,7 +627,18 @@ mod tests {
     fn engm_signs_from_the_chart() {
         let ap = Airport::from_json(Airport::BUILTIN[0].1).unwrap();
         assert!(ap.signs.len() > 70);
-        // Each sign names a taxiway of the layout and sits close to it.
+        signs_near_their_taxiways(&ap, 100.0);
+    }
+
+    #[test]
+    fn enbr_signs_from_the_chart() {
+        let ap = enbr();
+        assert!(ap.signs.len() >= 19);
+        signs_near_their_taxiways(&ap, 25.0);
+    }
+
+    /// Each sign names a taxiway of the layout and sits close to it.
+    fn signs_near_their_taxiways(ap: &Airport, max: f32) {
         for (text, p) in &ap.signs {
             let near = ap
                 .edges
@@ -585,7 +651,7 @@ mod tests {
                     p.dist(a + d * t)
                 })
                 .fold(f32::MAX, f32::min);
-            assert!(near < 100.0, "sign {text} is {near} m from its taxiway");
+            assert!(near < max, "{}: sign {text} is {near} m from its taxiway", ap.icao);
         }
     }
 

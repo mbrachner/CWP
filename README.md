@@ -10,7 +10,7 @@ with typed commands, strip buttons or the radar context menu.
 ## Running
 
 ```bash
-cargo run --release                         # Oslo Gardermoen (switch airports in the top bar)
+cargo run --release                         # Oslo Gardermoen (switch to Bergen in the top bar)
 cargo run --release -- path/to/airport.json # your own layout
 ```
 
@@ -65,7 +65,7 @@ and text over 400 characters. `node relay/test.mjs` tests it.
 | Area | What it shows |
 |------|---------------|
 | **Top bar** | ICAO and airport chooser, UTC sim clock, wind, ATIS, departure and arrival runways (click to change), pause and sim speed (1–8x), manual traffic spawn, view presets (Ground / Tower / Approach), map rotation (⟲ / ⟳ in 15° steps, N↑ north up, RWY↔ the airport's default), session stats |
-| **Radar** (centre) | Runways, taxiways with signs, stop bars, stands, extended centreline with 1 NM ticks. Ground targets as aircraft symbols, airborne targets with altitude/speed label, history dots and 30 s speed vector. The selected aircraft's taxi route is drawn dashed. Alerts (runway incursion, occupied runway on short final, ground proximity, go-arounds, late hand-offs) flash top-left. Drag to pan, scroll to zoom, click to select, right-click for an instruction menu. The map can be turned; a north arrow sits above the scale bar. Gardermoen opens with its runways horizontal, south on the left and north on the right. |
+| **Radar** (centre) | Runways, taxiways with signs, stop bars, stands, extended centreline with 1 NM ticks. Ground targets as aircraft symbols, airborne targets with altitude/speed label, history dots and 30 s speed vector. The selected aircraft's taxi route is drawn dashed. Alerts (runway incursion, occupied runway on short final, ground proximity, go-arounds, late hand-offs) flash top-left. Drag to pan, scroll to zoom, click to select, right-click for an instruction menu. The map can be turned; a north arrow sits above the scale bar. Gardermoen and Bergen open with their runways horizontal, south on the left and north on the right. |
 | **Strip bays** (right) | One strip per flight, sorted into Arrivals, Airborne, Runway, Holding point, Taxi, Push/Start, Clearance and Parked. Departures are blue, arrivals amber. Pending pilot requests are highlighted, and buttons offer the instructions that are valid now. |
 | **Log + command line** (bottom) | Radio log with controller phraseology and pilot readbacks; command line with error feedback. |
 
@@ -104,7 +104,7 @@ model). Then the transcript is turned into a command and run, so the aircraft re
 | "Speedbird 45K, line up and wait … cleared for take-off" | `BAW45K LU CTO` |
 
 Callsigns are recognised by airline telephony designator (Lufthansa, Speedbird, Air France, KLM, Easy, Ryanair, Swiss,
-Austrian, Scandinavian, Eurowings, Iberia, Air Portugal) or spelled ICAO code, digits spoken or written, ICAO
+Austrian, Scandinavian, Eurowings, Iberia, Air Portugal, Norwegian, Wideroe, Finnair, Rednose) or spelled ICAO code, digits spoken or written, ICAO
 spelling alphabet. Without a recognised callsign the selected aircraft is addressed. Each request carries context
 built from the live situation (`src/voice.rs`):
 
@@ -149,6 +149,7 @@ uses the relay (`/speak`, `/voices`) and turns on once the relay password is sav
 | Airport | File | Source |
 |---------|------|--------|
 | **ENGM Oslo Gardermoen** | `assets/airports/engm.json` | Converted from the [AirportSim](https://github.com/mbrachner/AirportSim) layout (OpenStreetMap geometry, AIP Norway data) |
+| **ENBR Bergen Flesland** | `assets/airports/enbr.json` | Same pipeline: OpenStreetMap geometry, AIP Norway data (AIRAC 26 NOV 2026) |
 | ZZDF Demo Field | `assets/airports/demo.json` | Fictional single-runway field |
 
 Gardermoen opens with departures on 01L and arrivals on 01R. It has 85 stands with AIP wingspan
@@ -159,13 +160,26 @@ traffic leaves at the first usable exit, rapid exits included.
 The remote stands 321–332, and holding points C2–C4, are west of runway 01L/19R. They can only be reached by crossing that
 runway, which the CWP does not support yet, so they are not used.
 
+Bergen (Flesland Tower) has one runway, 17/35, for arrivals and departures; it opens on 35. Departures
+line up from A9 (35) or A1 (17), and arrivals vacate via A1–A9. It has 32 AIP stands (codes B–E, so the
+B787 / A330 class only gets stands 10, 24 and 27) and holding points A1–A9. Its traffic is Bergen-like: SAS,
+Norwegian, Widerøe, KLM, Lufthansa, Finnair and British Airways to Norwegian and European airports, with
+Dash 8 and E2 jets in the mix, and SIDs to the AIP's SID end points (OLDAS, INTUM, GOKAB, TINIG, TUXIL, EPOTU,
+REKLI). Not modelled: helicopters (the heli aprons and TWY Y operations), stand 1 and the de-ice pads (not in
+OpenStreetMap), and the displaced thresholds: the runway runs between the pavement ends, so landings touch down
+about 265 m before the real thresholds.
+
 Map data © OpenStreetMap contributors, available under the [ODbL](https://opendatacommons.org/licenses/odbl/).
 The AIP values are transcribed for simulation only. **Not for navigation.**
 
-To regenerate the Gardermoen file from an AirportSim checkout:
+To regenerate an airport file from an AirportSim checkout (its `traffic` and `signs` are kept):
 
 ```bash
 python3 scripts/import_airportsim.py ../AirportSim/data/layout/engm-layout.json assets/airports/engm.json
+```
+
+```bash
+python3 scripts/import_airportsim.py ../AirportSim/data/layout/enbr-layout.json assets/airports/enbr.json
 ```
 
 The taxiway signs are placed as on the AIP aerodrome chart (AD 2 ENGM 2-1). The script ties the chart to the
@@ -176,6 +190,14 @@ layout by its runways (ends match to within 9 m) and writes every taxiway label 
 python3 scripts/chart_signs.py EN-AD-2.ENGM-en.pdf assets/airports/engm.json
 ```
 
+Bergen's aerodrome chart (AD 2 ENBR 2-1) is a scanned image, so its label positions were read once from the
+picture and are kept in `scripts/raster_chart_signs.py`. The script finds the runway in the image, ties its ends to
+the layout and writes the signs (needs `pip install pymupdf numpy`):
+
+```bash
+python3 scripts/raster_chart_signs.py AD2-ENBR-2-1.pdf assets/airports/enbr.json
+```
+
 ### File format
 
 Layouts are JSON in local metres (x east, y north):
@@ -184,6 +206,8 @@ Layouts are JSON in local metres (x east, y north):
   `attribution`, `departure_runway` / `arrival_runway` (runway configuration to start with), and `radar_up_heading`
   (heading shown at the top of the radar; 0 or missing = north up). The AirportSim converter sets it so the
   longest runway lies horizontally with its northern end on the right (286 for Gardermoen).
+- `traffic` (optional): `airlines`, `destinations`, `types` (ICAO types the simulator knows) and `sid_fixes` of
+  the scenario's traffic. A missing or empty list uses the built-in central-European mix.
 - `signs` (optional): taxiway signs at fixed places, `text`, `x`, `y`. A taxiway without one gets a sign at the
   middle of its longest segment.
 - `runways`: width and two ends (`name`, `x`, `y` of the threshold).

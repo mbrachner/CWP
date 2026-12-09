@@ -11,6 +11,7 @@ What is kept:
   (de-ice bays and unlisted stands become ordinary taxi points)
 
 Approach / departure fixes are dropped: the CWP computes its own final approach.
+If the destination file exists, its "traffic" and "signs" (not part of the layout) are kept.
 """
 
 import json
@@ -47,6 +48,23 @@ def radar_up_heading(runways):
         if best is None or length > best[0]:
             best = (length, heading)
     return None if best is None else round(best[1] - 90) % 360
+
+
+# Keys of a CWP airport file that are not made from the layout.
+KEEP = ("traffic", "signs")
+
+
+def write(layout, dst):
+    """Header indented, then one sign / node / edge per line: compact but still diffable."""
+    head = {k: v for k, v in layout.items() if k not in ("nodes", "edges", "signs")}
+    with open(dst, "w", encoding="utf-8") as f:
+        f.write(json.dumps(head, ensure_ascii=False, indent=1)[:-2])
+        for key in ("signs", "nodes", "edges"):
+            if key in layout:
+                f.write(f',\n "{key}": [\n')
+                f.write(",\n".join("  " + json.dumps(x, ensure_ascii=False) for x in layout[key]))
+                f.write("\n ]")
+        f.write("\n}\n")
 
 
 def main(src, dst):
@@ -187,15 +205,17 @@ def main(src, dst):
             n["kind"] = "taxiway"
     if dropped:
         print("left out (only reachable across a runway):", ", ".join(sorted(dropped)))
-    with open(dst, "w") as f:
-        # One node / edge per line: compact but still diffable.
-        head = {k: v for k, v in out.items() if k not in ("nodes", "edges")}
-        text = json.dumps(head, ensure_ascii=False, indent=1)[:-2]
-        f.write(text + ',\n "nodes": [\n')
-        f.write(",\n".join("  " + json.dumps(n, ensure_ascii=False) for n in out_nodes))
-        f.write('\n ],\n "edges": [\n')
-        f.write(",\n".join("  " + json.dumps(e, ensure_ascii=False) for e in out_edges))
-        f.write("\n ]\n}\n")
+    # Hand-made parts of an existing file (traffic mix, chart signs) are kept.
+    try:
+        old = json.load(open(dst, encoding="utf-8"))
+    except (OSError, ValueError):
+        old = {}
+    kept = [k for k in KEEP if k in old]
+    for k in kept:
+        out[k] = old[k]
+    if kept:
+        print("kept from the existing file:", ", ".join(kept))
+    write(out, dst)
     kinds = Counter(n["kind"] for n in out_nodes)
     print(f"{dst}: {len(out_nodes)} nodes {dict(kinds)}, {len(out_edges)} edges, {len(runways)} runways")
 
