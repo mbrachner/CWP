@@ -4,7 +4,7 @@
 //   POST /transcribe  controller speech → text (AssemblyAI synchronous API). The page
 //                     sends the multipart request (config + WAV) it would send to AssemblyAI.
 //   POST /speak       pilot text → speech (ElevenLabs), body {"text", "voice_id"};
-//                     answers 24 kHz 16-bit mono PCM.
+//                     answers 8 kHz G.711 mu-law (ulaw_8000).
 //   GET  /voices      the ElevenLabs voices to choose pilot voices from.
 //
 // Every route checks the page origin and the shared password, then adds the key.
@@ -21,9 +21,10 @@ const MODEL = "universal-3-5-pro";
 // About 70 s of 16 kHz 16-bit mono audio, plus the context.
 const MAX_BYTES = 2_500_000;
 // Text to speech: the same settings as src/tts.rs.
-const TTS_MODEL = "eleven_flash_v2_5";
+const TTS_MODEL = "eleven_flash_v2"; // English; reads the IPA phoneme tags the app adds
 const TTS_FORMAT = "ulaw_8000";
-const MAX_TEXT = 400;
+// 400 characters of speech plus the phoneme tags of the pronunciation dictionary.
+const MAX_TEXT = 1200;
 const ROUTES = ["/transcribe", "/speak", "/voices"];
 
 export default {

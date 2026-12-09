@@ -1,0 +1,18 @@
+{
+  "_comment": "How local names are said in synthesised speech: each word (exact, whole word) is sent to ElevenLabs as an IPA phoneme tag. Needs an English model that reads phoneme tags (eleven_flash_v2).",
+  "words": {
+    "Lufthansa": "ˈlʊfthanza",
+    "Widerøe": "ˈviːdərøː",
+    "Flesland": "ˈfleːslɑn",
+    "Bergen": "ˈbærɡən",
+    "Bodø": "ˈbuːdøː",
+    "Tromsø": "ˈtrʊmsøː",
+    "Ålesund": "ˈoːləsʉn",
+    "Gardermoen": "ˈɡɑːrdərmuːən",
+    "Stavanger": "stɑˈvɑŋər",
+    "Trondheim": "ˈtrɔnheɪm",
+    "Haugesund": "ˈhæʉɡəsʉn",
+    "Kirkenes": "ˈçirkəneːs",
+    "Arlanda": "ˈɑːrlanda"
+  }
+}

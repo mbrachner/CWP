@@ -7,8 +7,9 @@
 //! with the key from `ELEVENLABS_API_KEY`; the browser build goes through the
 //! relay (`relay/`, routes `/speak` and `/voices`), which holds the key.
 
-/// Low-latency model; the relay uses the same settings.
-pub const MODEL: &str = "eleven_flash_v2_5";
+/// Low-latency English model; the relay uses the same settings. Unlike `eleven_flash_v2_5`
+/// it reads IPA phoneme tags (`with_pronunciations`); the multilingual model drops those words.
+pub const MODEL: &str = "eleven_flash_v2";
 /// 8 kHz 8-bit G.711 μ-law: small to download; the relay asks for the same.
 pub const OUTPUT_FORMAT: &str = "ulaw_8000";
 const FORMAT_RATE: u32 = 8_000;
@@ -19,7 +20,8 @@ pub const FALLBACK_VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
 /// Longest text sent for one transmission.
 pub const MAX_TEXT: usize = 400;
 /// Speaking speed asked of ElevenLabs: its maximum (the API accepts 0.7–1.2).
-pub const SPEED: f32 = 1.2;
+/// f64: as f32 it would be sent as 1.2000000476837158, which ElevenLabs rejects as above 1.2.
+pub const SPEED: f64 = 1.2;
 /// Pilots and controller talk faster still: playback tempo on top of `SPEED`, pitch kept (1.05 = 5 % faster).
 pub const PLAYBACK_TEMPO: f32 = 1.05;
 
@@ -63,6 +65,84 @@ pub fn pick_voice<'a>(callsign: &str, voices: &'a [String]) -> &'a str {
     // FNV-1a
     let h = callsign.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     &voices[(h % voices.len() as u64) as usize]
+}
+
+/// Pilots of these airlines speak with the accent of the airline's country: voices from the
+/// ElevenLabs voice library (native speakers reading English). ElevenLabs adds a library voice
+/// to the account's voices the first time it is used; if it cannot be used (e.g. no free voice
+/// slot), the pilot falls back to one of the account's premade voices.
+pub const ACCENTS: &[(&str, &[&str], &[&str])] = &[
+    // accent, airlines, voices
+    ("Norwegian", &["NAX", "WIF", "NSZ"], &["xF681s0UeE04gsf0mVsJ", "nhvaqgRyAq6BmFs3WcdX", "uNsWM1StCcpydKYOjKyu"]),
+    ("Scandinavian", &["SAS"], &["ISDDl0xPNLMD73L5PQj4", "xj6X4BCUsv9oxohm1E8o", "2z4pujvcLHrr5ilDhLnD"]),
+    (
+        "German",
+        &["DLH", "EWG", "AUA", "SWR"],
+        &["Jvf6TAXwMUVTSR20U0f9", "rE9Do9cqtRVOXi2fNKRD", "Seca2SXp7hIZ3wdrjhWc"],
+    ),
+    ("Dutch", &["KLM"], &["g5MYumTmZlFU9tYSmTp9", "8B6lPskx1bcErhNkFdqo"]),
+    ("Finnish", &["FIN"], &["GdUwr3tVJwSb22ROvLCr", "3OArekHEkHv5XvmZirVD"]),
+    ("French", &["AFR"], &["tNzBzSLJ9eF9PpvcnIms", "wEX5B9Qnok4EldiXyzxe"]),
+    ("Spanish", &["IBE"], &["3xATW5paiEuC6JI5e3fg"]),
+    ("Portuguese", &["TAP"], &["mJm5EpIPbgaWD68XVzoI"]),
+    ("Irish", &["RYR"], &["GFyWqnwcF2mv6dWlo3u1", "UwtFVYnvYG6hxAbc4I6T"]),
+    // British premade voices (George, Daniel, Alice, Lily)
+    (
+        "British",
+        &["BAW", "EZY"],
+        &["JBFqnCBsd6RMkjVDRZzb", "onwK4e9ZLuTAKqWW03F9", "Xb7hH8MSUJpSbSDYk0k2", "pFZP5JQG7iQjIQuC4Bku"],
+    ),
+];
+
+/// Voices to try for a pilot, in order: the accent of the airline (if listed), then `pool`.
+pub fn pilot_voices(callsign: &str, pool: &[String]) -> Vec<String> {
+    let airline: String = callsign.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+    let mut out = Vec::new();
+    if let Some((_, _, voices)) = ACCENTS.iter().find(|(_, airlines, _)| airlines.contains(&airline.as_str())) {
+        let voices: Vec<String> = voices.iter().map(|v| v.to_string()).collect();
+        out.push(pick_voice(callsign, &voices).to_string());
+    }
+    let fallback = pick_voice(callsign, pool).to_string();
+    if !out.contains(&fallback) {
+        out.push(fallback);
+    }
+    out
+}
+
+/// The pronunciation dictionary (`assets/pronunciation.json`): word → IPA.
+pub fn pronunciations() -> &'static [(String, String)] {
+    static DICT: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    DICT.get_or_init(|| {
+        let v: serde_json::Value =
+            serde_json::from_str(include_str!("../assets/pronunciation.json")).unwrap_or_default();
+        let words = v.get("words").and_then(|w| w.as_object()).cloned().unwrap_or_default();
+        words.into_iter().filter_map(|(k, v)| Some((k, v.as_str()?.to_string()))).collect()
+    })
+}
+
+/// Wrap every dictionary word in an IPA phoneme tag:
+/// "contact Flesland Ground" → `contact <phoneme alphabet="ipa" ph="ˈfleːslɑn">Flesland</phoneme> Ground`.
+pub fn with_pronunciations(text: &str) -> String {
+    let dict = pronunciations();
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        match dict.iter().find(|(w, _)| w == word) {
+            Some((w, ipa)) => out.push_str(&format!("<phoneme alphabet=\"ipa\" ph=\"{ipa}\">{w}</phoneme>")),
+            None => out.push_str(word),
+        }
+        word.clear();
+    };
+    for c in text.chars() {
+        if c.is_alphabetic() {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
 }
 
 /// G.711 μ-law bytes → samples in -1..1.
@@ -394,6 +474,26 @@ mod tests {
     }
 
     #[test]
+    fn accents_and_pronunciations() {
+        let pool = vec!["p1".to_string(), "p2".to_string()];
+        let v = pilot_voices("DLH452", &pool);
+        assert_eq!(v.len(), 2);
+        assert!(ACCENTS[2].2.contains(&v[0].as_str()) && pool.contains(&v[1]));
+        assert_eq!(pilot_voices("DLH452", &pool), v, "same voice every time");
+        assert!(ACCENTS[0].2.contains(&pilot_voices("WIF12K", &pool)[0].as_str()));
+        assert_eq!(pilot_voices("XYZ123", &pool).len(), 1);
+        assert_eq!(pilot_voices("XYZ123", &[]), vec![FALLBACK_VOICE.to_string()]);
+
+        assert!(pronunciations().len() >= 10);
+        assert_eq!(
+            with_pronunciations("Lufthansa four, contact Flesland Ground. Lufthansas, Bergenx."),
+            "<phoneme alphabet=\"ipa\" ph=\"ˈlʊfthanza\">Lufthansa</phoneme> four, contact \
+             <phoneme alphabet=\"ipa\" ph=\"ˈfleːslɑn\">Flesland</phoneme> Ground. Lufthansas, Bergenx."
+        );
+        assert!(with_pronunciations("Widerøe one, Bodø").contains("ph=\"ˈbuːdøː\">Bodø</phoneme>"));
+    }
+
+    #[test]
     fn audio() {
         assert_eq!(pcm_to_f32(&[0x00, 0x40, 0x00, 0xc0]), vec![0.5, -0.5]);
         // μ-law: 0xff/0x7f are silence, 0x80/0x00 the loudest positive/negative values.
@@ -429,6 +529,7 @@ mod tests {
         assert!(level(1500.0) > 0.05 && level(100.0) < 0.005 && level(8000.0) < 0.005);
         let body = request_json("Pushing back, Lufthansa four five two.");
         assert_eq!(body["model_id"], MODEL);
+        assert!(body.to_string().contains(r#""speed":1.2,"#) || body.to_string().contains(r#""speed":1.2}"#));
         assert_eq!(body["text"], "Pushing back, Lufthansa four five two.");
     }
 }

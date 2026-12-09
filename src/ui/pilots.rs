@@ -1,5 +1,6 @@
 //! Pilot voices: every pilot transmission in the radio log is synthesised with
-//! ElevenLabs and played in order, one voice per aircraft. Controller instructions
+//! ElevenLabs and played in order, one voice per aircraft (with the accent of the
+//! airline's country where `tts::ACCENTS` lists one). Controller instructions
 //! given by clicking (strip buttons, radar menu, F-keys) are spoken too, in a
 //! controller voice of their own; spoken (PTT) and typed ones are not.
 
@@ -9,10 +10,12 @@ use super::speaker::Speaker;
 use super::speaker_web::Speaker;
 use cwp::sim::{Sim, Who};
 use cwp::{tts, voice};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 type Slot<T> = Arc<Mutex<Option<Result<T, String>>>>;
+/// Voices ElevenLabs refused (e.g. a library voice without a free voice slot): not tried again.
+type Refused = Arc<Mutex<HashSet<String>>>;
 
 /// At most this many transmissions waiting to be spoken; later ones are skipped.
 const MAX_QUEUE: usize = 4;
@@ -45,9 +48,19 @@ impl Conn {
         std::thread::spawn(move || fill(&slot, tts::voices()));
     }
 
+    /// Speak `text` in the first of `voices` that works.
     #[cfg(not(target_arch = "wasm32"))]
-    fn speak(&self, text: String, voice: String, slot: Slot<Vec<f32>>) {
-        std::thread::spawn(move || fill(&slot, tts::synthesize(&text, &voice)));
+    fn speak(&self, text: String, voices: Vec<String>, refused: Refused, slot: Slot<Vec<f32>>) {
+        std::thread::spawn(move || {
+            let mut last = Err("no voice".to_string());
+            for (i, v) in voices.iter().enumerate() {
+                last = tts::synthesize(&text, v);
+                if !retry_with_next(&last, i, &voices, &refused) {
+                    break;
+                }
+            }
+            fill(&slot, last)
+        });
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -57,11 +70,32 @@ impl Conn {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn speak(&self, text: String, voice: String, slot: Slot<Vec<f32>>) {
+    fn speak(&self, text: String, voices: Vec<String>, refused: Refused, slot: Slot<Vec<f32>>) {
         let (url, pw) = (self.url.clone(), self.password.clone());
         wasm_bindgen_futures::spawn_local(async move {
-            fill(&slot, tts::synthesize_via_relay(&url, &pw, &text, &voice).await)
+            let mut last = Err("no voice".to_string());
+            for (i, v) in voices.iter().enumerate() {
+                last = tts::synthesize_via_relay(&url, &pw, &text, v).await;
+                if !retry_with_next(&last, i, &voices, &refused) {
+                    break;
+                }
+            }
+            fill(&slot, last)
         });
+    }
+}
+
+/// After a failed request: remember the voice and say whether to try the next one.
+fn retry_with_next<T>(result: &Result<T, String>, i: usize, voices: &[String], refused: &Refused) -> bool {
+    match result {
+        Ok(_) => false,
+        Err(e) if is_auth_error(e) || i + 1 >= voices.len() => false,
+        Err(_) => {
+            if let Ok(mut r) = refused.lock() {
+                r.insert(voices[i].clone());
+            }
+            true
+        }
     }
 }
 
@@ -90,6 +124,7 @@ pub struct PilotVoices {
     seen: usize,
     /// Log indices of controller transmissions to speak (clicked instructions).
     atc: Vec<usize>,
+    refused: Refused,
     queue: VecDeque<Slot<Vec<f32>>>,
     speaker: Option<Speaker>,
     clips: u64,
@@ -171,18 +206,24 @@ impl PilotVoices {
             [rest @ .., last] => (last.as_str(), rest),
         };
         for (i, e) in sim.log.iter().enumerate().skip(self.seen) {
-            let voice = match &e.who {
-                Who::Pilot(cs) => tts::pick_voice(cs, pilot_voices),
-                Who::Atc if self.atc.contains(&i) => atc_voice,
+            let mut voices = match &e.who {
+                Who::Pilot(cs) => tts::pilot_voices(cs, pilot_voices),
+                Who::Atc if self.atc.contains(&i) => vec![atc_voice.to_string()],
                 _ => continue,
             };
+            if let Ok(r) = self.refused.lock() {
+                let usable: Vec<String> = voices.iter().filter(|v| !r.contains(*v)).cloned().collect();
+                if !usable.is_empty() {
+                    voices = usable;
+                }
+            }
             if self.queue.len() >= MAX_QUEUE {
                 continue; // falling behind: skip rather than talk minutes late
             }
             let mut text = voice::speakable(&e.text);
             text.truncate(text.char_indices().nth(tts::MAX_TEXT).map(|(i, _)| i).unwrap_or(text.len()));
             let slot: Slot<Vec<f32>> = Default::default();
-            conn.speak(text, voice.to_string(), slot.clone());
+            conn.speak(tts::with_pronunciations(&text), voices, self.refused.clone(), slot.clone());
             self.queue.push_back(slot);
         }
         self.seen = len;

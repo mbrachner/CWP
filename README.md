@@ -104,7 +104,7 @@ model). Then the transcript is turned into a command and run, so the aircraft re
 | "Speedbird 45K, line up and wait … cleared for take-off" | `BAW45K LU CTO` |
 
 Callsigns are recognised by airline telephony designator (Lufthansa, Speedbird, Air France, KLM, Easy, Ryanair, Swiss,
-Austrian, Scandinavian, Eurowings, Iberia, Air Portugal, Norwegian, Wideroe, Finnair, Rednose) or spelled ICAO code, digits spoken or written, ICAO
+Austrian, Scandinavian, Eurowings, Iberia, Air Portugal, Norwegian, Widerøe, Finnair, Rednose) or spelled ICAO code, digits spoken or written, ICAO
 spelling alphabet. Without a recognised callsign the selected aircraft is addressed. Each request carries context
 built from the live situation (`src/voice.rs`):
 
@@ -120,7 +120,7 @@ the browser build goes through the relay (see Deployment). Neither has a key in 
 ## Pilot voices
 
 With **🔊 Pilot voices** on (top bar), every pilot transmission in the radio log is spoken with
-[ElevenLabs](https://elevenlabs.io/) text to speech (`eleven_flash_v2_5`, fetched as 8 kHz μ-law, `ulaw_8000`: about
+[ElevenLabs](https://elevenlabs.io/) text to speech (`eleven_flash_v2`, fetched as 8 kHz μ-law, `ulaw_8000`: about
 8 KB per second of speech, a sixth of 24 kHz PCM, and nothing the radio filter would keep is lost):
 
 - the text is rewritten the way a pilot says it (`src/voice.rs`, `speakable`): "Cleared LOWW NUBOS3E, runway 01L,
@@ -128,6 +128,15 @@ With **🔊 Pilot voices** on (top bar), every pilot transmission in the radio l
   Air Portugal niner six seven."; taxiways named by one letter use the phonetic alphabet ("via B, W" is
   "via Bravo, Whiskey");
 - each aircraft keeps its own voice, picked from the English premade voices of your ElevenLabs account;
+- pilots speak with the accent of their airline's country (`ACCENTS` in `src/tts.rs`): Norwegian for Norwegian,
+  Widerøe and Rednose, Scandinavian for SAS, German for Lufthansa, Eurowings, Austrian and Swiss, Dutch for KLM,
+  Finnish for Finnair, French for Air France, Spanish for Iberia, Portuguese for Air Portugal, Irish for Ryanair,
+  British for Speedbird and easyJet. These are voices from the ElevenLabs voice library (native speakers reading
+  English); ElevenLabs adds each to your account's voices the first time it is used. If one cannot be used (for
+  example no free voice slot), that pilot falls back to a premade voice;
+- local names are said the local way: `assets/pronunciation.json` is a pronunciation dictionary (word → IPA) for
+  Lufthansa, Widerøe, Flesland, Bergen, Bodø, Tromsø, Ålesund, Gardermoen and more; each word is sent as an IPA
+  phoneme tag. This needs `eleven_flash_v2` (English), as the multilingual models skip phoneme tags;
 - instructions you give by clicking (strip buttons, the radar right-click menu, F1–F9) are spoken too, in a
   controller voice of their own (the last voice of the list, which pilots do not use), before the readback.
   Instructions you speak with PTT or type on the command line are not repeated;
