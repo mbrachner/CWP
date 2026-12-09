@@ -126,6 +126,8 @@ With **🔊 Pilot voices** on (top bar), every pilot transmission in the radio l
   squawk 4103, TAP967." becomes "Cleared Vienna NUBOS three Echo, runway zero one left, squawk four one zero three,
   Air Portugal niner six seven.";
 - each aircraft keeps its own voice, picked from the English premade voices of your ElevenLabs account;
+- pilots talk fast: ElevenLabs speaks at its maximum speed (1.2), and playback is a further 20 % faster
+  without raising the pitch (`PLAYBACK_TEMPO` in `src/tts.rs`);
 - every clip goes through a VHF radio filter: a carrier click when the pilot keys the mic, the voice squeezed into
   350–2700 Hz with a nasal mid boost, compressed and overdriven, slightly lo-fi, static and a little fading under
   it, and a squelch tail when the pilot lets go;

@@ -51,6 +51,7 @@ assert.equal(upstreamReq.url, "https://api.elevenlabs.io/v1/text-to-speech/JBFqn
 assert.equal(upstreamReq.init.headers["xi-api-key"], "ELKEY");
 const sent = JSON.parse(upstreamReq.init.body);
 assert.equal(sent.model_id, "eleven_flash_v2_5");
+assert.equal(sent.voice_settings.speed, 1.2);
 assert.equal(sent.text, "Pushing back, Lufthansa four five two.");
 assert.equal((await relay.fetch(speakReq({ text: "x".repeat(401), voice_id: "JBFqnCBsd6RMkjVDRZzb" }), env)).status, 400);
 assert.equal((await relay.fetch(speakReq({ text: "hi", voice_id: "../v1/user" }), env)).status, 400);

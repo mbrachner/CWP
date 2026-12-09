@@ -108,7 +108,7 @@ async function speak(request, env, cors, reply) {
         text,
         model_id: TTS_MODEL,
         language_code: "en",
-        voice_settings: { stability: 0.6, similarity_boost: 0.75, speed: 1.1 },
+        voice_settings: { stability: 0.6, similarity_boost: 0.75, speed: 1.2 }, // 1.2 is the API maximum
       }),
     });
   } catch (e) {

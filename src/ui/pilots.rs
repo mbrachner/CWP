@@ -179,7 +179,8 @@ impl PilotVoices {
                         }
                     }
                     self.clips += 1;
-                    let radio = tts::radio_effect(&samples, tts::RATE, self.clips);
+                    let fast = tts::time_stretch(&samples, tts::RATE, tts::PLAYBACK_TEMPO);
+                    let radio = tts::radio_effect(&fast, tts::RATE, self.clips);
                     if let Some(s) = &mut self.speaker {
                         s.play(&radio, tts::RATE);
                     }

@@ -14,6 +14,10 @@ pub const RATE: u32 = 24_000;
 pub const FALLBACK_VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
 /// Longest text sent for one transmission.
 pub const MAX_TEXT: usize = 400;
+/// Speaking speed asked of ElevenLabs: its maximum (the API accepts 0.7–1.2).
+pub const SPEED: f32 = 1.2;
+/// Pilots talk faster still: playback tempo on top of `SPEED`, pitch kept (1.2 = 20 % faster).
+pub const PLAYBACK_TEMPO: f32 = 1.2;
 
 /// JSON body of a text-to-speech request.
 pub fn request_json(text: &str) -> serde_json::Value {
@@ -22,7 +26,7 @@ pub fn request_json(text: &str) -> serde_json::Value {
         "model_id": MODEL,
         "language_code": "en",
         // Pilots talk quickly and evenly on the radio.
-        "voice_settings": { "stability": 0.6, "similarity_boost": 0.75, "speed": 1.1 },
+        "voice_settings": { "stability": 0.6, "similarity_boost": 0.75, "speed": SPEED },
     })
 }
 
@@ -60,6 +64,51 @@ pub fn pick_voice<'a>(callsign: &str, voices: &'a [String]) -> &'a str {
 /// Little-endian 16-bit PCM bytes → samples in -1..1.
 pub fn pcm_to_f32(bytes: &[u8]) -> Vec<f32> {
     bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect()
+}
+
+/// Play `samples` faster (`tempo` > 1) without raising the pitch: WSOLA, i.e. overlap-add of
+/// 30 ms windows taken from the input at `tempo` times the output hop, each shifted by up to
+/// ±8 ms to where it best continues the previous window.
+pub fn time_stretch(samples: &[f32], rate: u32, tempo: f32) -> Vec<f32> {
+    let n = ((0.03 * rate as f32) as usize / 2) * 2;
+    let hop = n / 2;
+    let tol = (0.008 * rate as f32) as usize;
+    if (tempo - 1.0).abs() < 1e-3 || samples.len() < n + 2 * tol {
+        return samples.to_vec();
+    }
+    // Periodic Hann: windows at half overlap sum to one.
+    let win: Vec<f32> = (0..n).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / n as f32).cos()).collect();
+    let mut out = vec![0.0f32; (samples.len() as f32 / tempo) as usize + n];
+    let mut prev: Option<usize> = None;
+    let mut k = 0usize;
+    loop {
+        let nominal = (k as f32 * hop as f32 * tempo).round() as usize;
+        if nominal + tol + n > samples.len() {
+            break;
+        }
+        let start = match prev {
+            None => nominal,
+            Some(p) => {
+                // The input that would naturally follow the previous window.
+                let natural = (p + hop).min(samples.len() - hop);
+                let lo = nominal.saturating_sub(tol);
+                (lo..=nominal + tol)
+                    .max_by(|&a, &b| {
+                        let c = |s: usize| (0..hop).map(|i| samples[natural + i] * samples[s + i]).sum::<f32>();
+                        c(a).total_cmp(&c(b))
+                    })
+                    .unwrap_or(nominal)
+            }
+        };
+        let at = k * hop;
+        for i in 0..n {
+            out[at + i] += samples[start + i] * win[i];
+        }
+        prev = Some(start);
+        k += 1;
+    }
+    out.truncate(k * hop + hop);
+    out
 }
 
 /// Second-order IIR section (RBJ audio EQ cookbook).
@@ -329,6 +378,16 @@ mod tests {
             let y: Vec<f32> = x.iter().map(|&v| band.iter_mut().fold(v, |v, b| b.run(v))).collect();
             y[y.len() / 2..].iter().fold(0.0f32, |m, v| m.max(v.abs()))
         };
+        // Time stretch: 20 % shorter, same pitch (zero crossings per second unchanged).
+        let tone: Vec<f32> =
+            (0..RATE as usize).map(|i| (2.0 * std::f32::consts::PI * 200.0 * i as f32 / RATE as f32).sin()).collect();
+        let fast = time_stretch(&tone, RATE, 1.2);
+        let secs = fast.len() as f32 / RATE as f32;
+        assert!((secs - 1.0 / 1.2).abs() < 0.03, "{secs}");
+        let mid = &fast[fast.len() / 4..fast.len() * 3 / 4];
+        let crossings = mid.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count() as f32;
+        let hz = crossings / 2.0 / (mid.len() as f32 / RATE as f32);
+        assert!((hz - 200.0).abs() < 10.0, "{hz} Hz");
         assert!(level(1500.0) > 0.05 && level(100.0) < 0.005 && level(8000.0) < 0.005);
         let body = request_json("Pushing back, Lufthansa four five two.");
         assert_eq!(body["model_id"], MODEL);
