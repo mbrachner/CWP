@@ -1,8 +1,8 @@
 //! Pilot voices: every pilot transmission in the radio log is synthesised with
 //! ElevenLabs and played in order, one voice per aircraft (with the accent of the
 //! airline's country where `tts::ACCENTS` lists one). Controller instructions
-//! given by clicking (strip buttons, radar menu, F-keys) are spoken too, in a
-//! controller voice of their own; spoken (PTT) and typed ones are not.
+//! given by clicking (strip buttons, radar menu, F-keys) are spoken too, in the
+//! controller voice (`tts::CONTROLLER_VOICES`); spoken (PTT) and typed ones are not.
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::speaker::Speaker;
@@ -199,16 +199,10 @@ impl PilotVoices {
         }
         let voices = self.voices.as_deref().unwrap_or_default();
 
-        // The controller gets the last voice; pilots share the others.
-        let (atc_voice, pilot_voices) = match voices {
-            [] => (tts::FALLBACK_VOICE, voices),
-            [one] => (one.as_str(), voices),
-            [rest @ .., last] => (last.as_str(), rest),
-        };
         for (i, e) in sim.log.iter().enumerate().skip(self.seen) {
             let mut voices = match &e.who {
-                Who::Pilot(cs) => tts::pilot_voices(cs, pilot_voices),
-                Who::Atc if self.atc.contains(&i) => vec![atc_voice.to_string()],
+                Who::Pilot(cs) => tts::pilot_voices(cs, voices),
+                Who::Atc if self.atc.contains(&i) => tts::CONTROLLER_VOICES.iter().map(|v| v.to_string()).collect(),
                 _ => continue,
             };
             if let Ok(r) = self.refused.lock() {

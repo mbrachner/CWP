@@ -139,8 +139,9 @@ With **🔊 Pilot voices** on (top bar), every pilot transmission in the radio l
   Gardermoen and more; each word is sent as a phoneme tag. A callsign with such a word ("Lufthansa four five two
   Kilo") is sent as one tag, digits and letters included, because the voice pauses after a tag followed by plain
   words. This needs `eleven_flash_v2` (English), as the multilingual models skip phoneme tags;
-- instructions you give by clicking (strip buttons, the radar right-click menu, F1–F9) are spoken too, in a
-  controller voice of their own (the last voice of the list, which pilots do not use), before the readback.
+- instructions you give by clicking (strip buttons, the radar right-click menu, F1–F9) are spoken too, in the
+  controller voice (`CONTROLLER_VOICES` in `src/tts.rs`: a brisk, even Norwegian voice from the ElevenLabs library,
+  with a premade fallback), before the readback.
   Instructions you speak with PTT or type on the command line are not repeated;
 - pilots and the controller talk fast: ElevenLabs speaks at its maximum speed (1.2), and playback is a further 5 % faster
   without raising the pitch (`PLAYBACK_TEMPO` in `src/tts.rs`);

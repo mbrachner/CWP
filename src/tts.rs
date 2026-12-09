@@ -94,6 +94,13 @@ pub const ACCENTS: &[(&str, &[&str], &[&str])] = &[
     ),
 ];
 
+/// The controller's voice, then a fallback: chosen for a brisk, flat delivery. Measured on the
+/// same clearances at the same settings, Dennis (a Norwegian voice from the library, as at
+/// Flesland and Gardermoen) speaks about 7 syllables a second with an even pitch; the premade
+/// voice the controller had before (Bill, an advertisement voice) only 3.6-4.6, which sounded
+/// slow and jolly. Eric (premade, about 6.5) is the fallback.
+pub const CONTROLLER_VOICES: &[&str] = &["s2xtA7B2CTXPPlJzch1v", "cjVigY5qzO86Huf0OWal"];
+
 /// Voices to try for a pilot, in order: the accent of the airline (if listed), then `pool`.
 pub fn pilot_voices(callsign: &str, pool: &[String]) -> Vec<String> {
     let airline: String = callsign.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
