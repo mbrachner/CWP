@@ -130,7 +130,7 @@ With **🔊 Pilot voices** on (top bar), every pilot transmission in the radio l
 - instructions you give by clicking (strip buttons, the radar right-click menu, F1–F9) are spoken too, in a
   controller voice of their own (the last voice of the list, which pilots do not use), before the readback.
   Instructions you speak with PTT or type on the command line are not repeated;
-- pilots talk fast: ElevenLabs speaks at its maximum speed (1.2), and playback is a further 10 % faster
+- pilots and the controller talk fast: ElevenLabs speaks at its maximum speed (1.2), and playback is a further 5 % faster
   without raising the pitch (`PLAYBACK_TEMPO` in `src/tts.rs`);
 - every clip goes through a VHF radio filter: a carrier click when the pilot keys the mic, the voice squeezed into
   350–2700 Hz with a nasal mid boost, compressed and overdriven, slightly lo-fi, static and a little fading under
