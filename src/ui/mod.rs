@@ -134,6 +134,14 @@ impl CwpApp {
         }
     }
 
+    /// An instruction given by clicking (strip button, radar menu, F-key): run it and,
+    /// with voices on, speak the controller's transmission.
+    fn run_clicked(&mut self, line: &str) {
+        let from = self.sim.log.len();
+        self.run(line);
+        self.pilots.speak_atc_from(from, &self.sim);
+    }
+
     /// A transmission from the controller, as text: translate and execute it.
     fn heard(&mut self, text: &str) {
         match voice::to_command(&self.sim, text, self.selected) {
@@ -279,7 +287,7 @@ impl CwpApp {
         ];
         for (k, c) in keys {
             if ui.input(|i| i.key_pressed(k)) && self.selected.is_some() {
-                self.run(c);
+                self.run_clicked(c);
             }
         }
         if ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -492,7 +500,7 @@ impl CwpApp {
             }
         });
         for c in commands {
-            self.run(&c);
+            self.run_clicked(&c);
         }
     }
 }
@@ -602,7 +610,7 @@ impl eframe::App for CwpApp {
             menu_cmd = radar::show(ui, &self.sim, &mut self.view, &mut self.selected);
         });
         if let Some(c) = menu_cmd {
-            self.run(&c);
+            self.run_clicked(&c);
         }
         ui.ctx().request_repaint();
     }

@@ -1,5 +1,7 @@
 //! Pilot voices: every pilot transmission in the radio log is synthesised with
-//! ElevenLabs and played in order, one voice per aircraft.
+//! ElevenLabs and played in order, one voice per aircraft. Controller instructions
+//! given by clicking (strip buttons, radar menu, F-keys) are spoken too, in a
+//! controller voice of their own; spoken (PTT) and typed ones are not.
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::speaker::Speaker;
@@ -86,6 +88,8 @@ pub struct PilotVoices {
     voices_slot: Option<Slot<Vec<String>>>,
     /// Log entries already handled.
     seen: usize,
+    /// Log indices of controller transmissions to speak (clicked instructions).
+    atc: Vec<usize>,
     queue: VecDeque<Slot<Vec<f32>>>,
     speaker: Option<Speaker>,
     clips: u64,
@@ -102,6 +106,14 @@ impl PilotVoices {
         self.status = None;
         self.seen = sim.log.len();
         self.queue.clear();
+        self.atc.clear();
+    }
+
+    /// Speak the controller transmissions logged at `from..` (an instruction given by clicking).
+    pub fn speak_atc_from(&mut self, from: usize, sim: &Sim) {
+        if self.enabled {
+            self.atc.extend((from..sim.log.len()).filter(|&i| matches!(sim.log[i].who, Who::Atc)));
+        }
     }
 
     /// Call every frame. `transmitting`: the controller is talking, so wait.
@@ -110,9 +122,14 @@ impl PilotVoices {
         if !self.enabled {
             self.seen = len;
             self.queue.clear();
+            self.atc.clear();
             return;
         }
-        self.seen = self.seen.min(len); // a new airport resets the log
+        if self.seen > len {
+            // a new airport resets the log
+            self.seen = len;
+            self.atc.clear();
+        }
         if let Err(e) = conn.check() {
             self.status = Some(e);
             self.enabled = false;
@@ -147,18 +164,29 @@ impl PilotVoices {
         }
         let voices = self.voices.as_deref().unwrap_or_default();
 
-        for e in &sim.log[self.seen..] {
-            let Who::Pilot(cs) = &e.who else { continue };
+        // The controller gets the last voice; pilots share the others.
+        let (atc_voice, pilot_voices) = match voices {
+            [] => (tts::FALLBACK_VOICE, voices),
+            [one] => (one.as_str(), voices),
+            [rest @ .., last] => (last.as_str(), rest),
+        };
+        for (i, e) in sim.log.iter().enumerate().skip(self.seen) {
+            let voice = match &e.who {
+                Who::Pilot(cs) => tts::pick_voice(cs, pilot_voices),
+                Who::Atc if self.atc.contains(&i) => atc_voice,
+                _ => continue,
+            };
             if self.queue.len() >= MAX_QUEUE {
                 continue; // falling behind: skip rather than talk minutes late
             }
             let mut text = voice::speakable(&e.text);
             text.truncate(text.char_indices().nth(tts::MAX_TEXT).map(|(i, _)| i).unwrap_or(text.len()));
             let slot: Slot<Vec<f32>> = Default::default();
-            conn.speak(text, tts::pick_voice(cs, voices).to_string(), slot.clone());
+            conn.speak(text, voice.to_string(), slot.clone());
             self.queue.push_back(slot);
         }
         self.seen = len;
+        self.atc.clear();
 
         // Play in order, one at a time, never over the controller.
         if transmitting || self.speaker.as_ref().is_some_and(Speaker::busy) {

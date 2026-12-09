@@ -701,6 +701,16 @@ fn speak_word(w: &str, prev: &str, next: &str) -> String {
     if let Some((_, t)) = TYPE_NAMES.iter().find(|(c, _)| *c == w) {
         return t.to_string();
     }
+    // Wind "170/08" → "one seven zero degrees, eight knots".
+    if let Some((d, k)) = w.split_once('/')
+        && d.len() == 3
+        && !k.is_empty()
+        && (d.to_owned() + k).chars().all(|c| c.is_ascii_digit())
+    {
+        let kt = k.trim_start_matches('0');
+        let kt = if kt.is_empty() { "0" } else { kt };
+        return format!("{} degrees, {} knots", digit_words(d), digit_words(kt));
+    }
     match w {
         "ft" => return "feet".into(),
         "m" if prev.chars().all(|c| c.is_ascii_digit()) => return "metres".into(),
@@ -783,6 +793,18 @@ mod tests {
         };
         s.aircraft.iter_mut().find(|a| a.id == id).unwrap().callsign = cs.into();
         id
+    }
+
+    #[test]
+    fn controller_phrases() {
+        assert_eq!(
+            speakable("SAS123, wind 170/08, runway 17, cleared for take-off."),
+            "Scandinavian one two three, wind one seven zero degrees, eight knots, runway one seven, cleared for take-off."
+        );
+        assert_eq!(
+            speakable("NAX45, contact Flesland Ground 121.6, goodbye."),
+            "Norwegian four five, contact Flesland Ground one two one decimal six, goodbye."
+        );
     }
 
     #[test]
