@@ -771,7 +771,7 @@ mod tests {
     use crate::sim::Phase;
 
     fn engm() -> Sim {
-        let mut s = Sim::new(Airport::from_json(Airport::BUILTIN[0].1).unwrap(), 7);
+        let mut s = Sim::new(Airport::from_json(include_str!("../assets/airports/engm.json")).unwrap(), 7);
         s.auto_traffic = false;
         s
     }

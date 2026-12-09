@@ -10,7 +10,7 @@ with typed commands, strip buttons or the radar context menu.
 ## Running
 
 ```bash
-cargo run --release                         # Oslo Gardermoen (switch to Bergen in the top bar)
+cargo run --release                         # Bergen Flesland (switch airports in the top bar)
 cargo run --release -- path/to/airport.json # your own layout
 ```
 
@@ -148,8 +148,8 @@ uses the relay (`/speak`, `/voices`) and turns on once the relay password is sav
 
 | Airport | File | Source |
 |---------|------|--------|
+| **ENBR Bergen Flesland** (default) | `assets/airports/enbr.json` | Converted from the [AirportSim](https://github.com/mbrachner/AirportSim) layout (OpenStreetMap geometry, AIP Norway AIRAC 26 NOV 2026) |
 | **ENGM Oslo Gardermoen** | `assets/airports/engm.json` | Converted from the [AirportSim](https://github.com/mbrachner/AirportSim) layout (OpenStreetMap geometry, AIP Norway data) |
-| **ENBR Bergen Flesland** | `assets/airports/enbr.json` | Same pipeline: OpenStreetMap geometry, AIP Norway data (AIRAC 26 NOV 2026) |
 | ZZDF Demo Field | `assets/airports/demo.json` | Fictional single-runway field |
 
 Gardermoen opens with departures on 01L and arrivals on 01R. It has 85 stands with AIP wingspan

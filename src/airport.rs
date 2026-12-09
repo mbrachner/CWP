@@ -310,10 +310,10 @@ impl Airport {
         Some(Hold { runway_node: rn, runway, path, beyond })
     }
 
-    /// Built-in airports: (file name, JSON).
+    /// Built-in airports: (file name, JSON). The first one opens by default.
     pub const BUILTIN: &'static [(&'static str, &'static str)] = &[
-        ("ENGM Oslo Gardermoen", include_str!("../assets/airports/engm.json")),
         ("ENBR Bergen Flesland", include_str!("../assets/airports/enbr.json")),
+        ("ENGM Oslo Gardermoen", include_str!("../assets/airports/engm.json")),
         ("ZZDF Demo Field", include_str!("../assets/airports/demo.json")),
     ];
 
@@ -587,6 +587,8 @@ mod tests {
     fn enbr_loads() {
         let ap = enbr();
         assert_eq!((ap.icao.as_str(), ap.radio_name.as_str()), ("ENBR", "Flesland"));
+        // Bergen is the default airport.
+        assert_eq!(Airport::from_json(Airport::BUILTIN[0].1).unwrap().icao, "ENBR");
         assert_eq!(ap.runways.len(), 1);
         assert!(ap.stands().len() >= 30);
         assert_eq!(ap.traffic.sid_fixes.len(), 7);
@@ -615,7 +617,7 @@ mod tests {
 
     #[test]
     fn engm_radar_shows_runways_horizontally() {
-        let ap = Airport::from_json(Airport::BUILTIN[0].1).unwrap();
+        let ap = engm();
         assert_eq!(ap.radar_up, 286.0);
         // 01L points to the right of the screen: 90 degrees clockwise from the top.
         let rel = crate::geo::angle_diff(ap.runway_end("01L").unwrap().heading, ap.radar_up + 90.0);
@@ -625,7 +627,7 @@ mod tests {
 
     #[test]
     fn engm_signs_from_the_chart() {
-        let ap = Airport::from_json(Airport::BUILTIN[0].1).unwrap();
+        let ap = engm();
         assert!(ap.signs.len() > 70);
         signs_near_their_taxiways(&ap, 100.0);
     }
