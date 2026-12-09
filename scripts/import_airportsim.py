@@ -32,6 +32,23 @@ def projection(lon0, lat0):
     return lambda lon, lat: ((lon - lon0) * kx, (lat - lat0) * ky)
 
 
+def radar_up_heading(runways):
+    """Heading to show at the top of the radar so that the longest runway lies
+    horizontally with its northern end on the right (e.g. 286 for runways 01/19
+    on a 016 degree grid heading)."""
+    best = None
+    for r in runways:
+        (a, b) = r["ends"]
+        dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+        length = math.hypot(dx, dy)
+        heading = math.degrees(math.atan2(dx, dy)) % 360
+        if 90 < heading < 270:  # use the direction that points north
+            heading = (heading + 180) % 360
+        if best is None or length > best[0]:
+            best = (length, heading)
+    return None if best is None else round(best[1] - 90) % 360
+
+
 def main(src, dst):
     d = json.load(open(src))
     if d.get("format") != "airportsim-layout":
@@ -131,6 +148,7 @@ def main(src, dst):
         "attribution": "Map data © OpenStreetMap contributors (ODbL); AIP Norway data, not for navigation",
         "departure_runway": (cfg.get("departures") or [None])[0],
         "arrival_runway": (cfg.get("arrivals") or [None])[0],
+        "radar_up_heading": radar_up_heading(runways),
         "runways": runways,
         "nodes": out_nodes,
         "edges": out_edges,

@@ -6,6 +6,7 @@
  "attribution": "Map data © OpenStreetMap contributors (ODbL); AIP Norway data, not for navigation",
  "departure_runway": "01L",
  "arrival_runway": "01R",
+ "radar_up_heading": 286,
  "runways": [
   {
    "width": 45,

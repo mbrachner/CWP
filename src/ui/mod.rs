@@ -355,6 +355,27 @@ impl CwpApp {
                     self.view.fit_request = Some(p);
                 }
             }
+            let up = self.view.up();
+            if ui.button("⟲").on_hover_text("Rotate the map 15° anticlockwise").clicked() {
+                self.view.rotate(-15.0);
+            }
+            ui.label(RichText::new(format!("{up:03.0}°↑")).monospace())
+                .on_hover_text("Heading at the top of the radar");
+            if ui.button("⟳").on_hover_text("Rotate the map 15° clockwise").clicked() {
+                self.view.rotate(15.0);
+            }
+            if ui.selectable_label(up == 0.0, "N↑").on_hover_text("North up").clicked() {
+                self.view.up = Some(0.0);
+            }
+            let default = self.sim.airport.radar_up;
+            if default != 0.0
+                && ui
+                    .selectable_label(up == default, "RWY↔")
+                    .on_hover_text("This airport's default: runways horizontal")
+                    .clicked()
+            {
+                self.view.up = Some(default);
+            }
             ui.separator();
             let st = &self.sim.stats;
             ui.label(

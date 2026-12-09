@@ -74,6 +74,9 @@ struct AirportDef {
     departure_runway: Option<String>,
     #[serde(default)]
     arrival_runway: Option<String>,
+    /// Heading shown at the top of the radar (0 = north up).
+    #[serde(default)]
+    radar_up_heading: Option<f32>,
     runways: Vec<RunwayDef>,
     nodes: Vec<NodeDef>,
     edges: Vec<EdgeDef>,
@@ -144,6 +147,8 @@ pub struct Airport {
     pub radio_name: String,
     pub default_departure: Option<String>,
     pub default_arrival: Option<String>,
+    /// Heading shown at the top of the radar by default (0 = north up).
+    pub radar_up: f32,
     pub runways: Vec<Runway>,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
@@ -205,6 +210,7 @@ impl Airport {
             radio_name,
             default_departure: def.departure_runway,
             default_arrival: def.arrival_runway,
+            radar_up: def.radar_up_heading.unwrap_or(0.0).rem_euclid(360.0),
             runways,
             nodes,
             edges,
@@ -537,6 +543,16 @@ mod tests {
 
     fn engm() -> Airport {
         Airport::from_json(include_str!("../assets/airports/engm.json")).unwrap()
+    }
+
+    #[test]
+    fn engm_radar_shows_runways_horizontally() {
+        let ap = Airport::from_json(Airport::BUILTIN[0].1).unwrap();
+        assert_eq!(ap.radar_up, 286.0);
+        // 01L points to the right of the screen: 90 degrees clockwise from the top.
+        let rel = crate::geo::angle_diff(ap.runway_end("01L").unwrap().heading, ap.radar_up + 90.0);
+        assert!(rel.abs() < 1.0, "{rel}");
+        assert_eq!(Airport::demo().radar_up, 0.0);
     }
 
     #[test]

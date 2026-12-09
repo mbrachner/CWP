@@ -19,6 +19,8 @@ pub struct RadarView {
     pub center: P,
     /// Pixels per metre.
     pub scale: f32,
+    /// Heading shown at the top of the screen, degrees (0 = north up). None: the airport's default.
+    pub up: Option<f32>,
     pub fit_request: Option<Preset>,
 }
 
@@ -31,26 +33,51 @@ pub enum Preset {
 
 impl Default for RadarView {
     fn default() -> Self {
-        Self { center: P::default(), scale: 0.3, fit_request: Some(Preset::Ground) }
+        Self { center: P::default(), scale: 0.3, up: None, fit_request: Some(Preset::Ground) }
     }
 }
 
 impl RadarView {
+    pub fn up(&self) -> f32 {
+        self.up.unwrap_or(0.0)
+    }
+
+    /// Rotate the map by `deg` (positive: clockwise), keeping the centre.
+    pub fn rotate(&mut self, deg: f32) {
+        self.up = Some(cwp::geo::norm_deg(self.up() - deg));
+    }
+
+    /// World unit vectors pointing to the right of and up the screen.
+    fn axes(&self) -> (P, P) {
+        let up = self.up();
+        (P::from_heading(up + 90.0), P::from_heading(up))
+    }
+
     fn to_screen(&self, rect: Rect, p: P) -> Pos2 {
-        pos2(rect.center().x + (p.x - self.center.x) * self.scale, rect.center().y - (p.y - self.center.y) * self.scale)
+        let (right, up) = self.axes();
+        let d = p - self.center;
+        pos2(rect.center().x + d.dot(right) * self.scale, rect.center().y - d.dot(up) * self.scale)
     }
 
     fn to_world(&self, rect: Rect, s: Pos2) -> P {
-        P::new(
-            self.center.x + (s.x - rect.center().x) / self.scale,
-            self.center.y - (s.y - rect.center().y) / self.scale,
-        )
+        let (right, up) = self.axes();
+        self.center + right * ((s.x - rect.center().x) / self.scale) + up * (-(s.y - rect.center().y) / self.scale)
     }
 
-    fn fit(&mut self, rect: Rect, lo: P, hi: P) {
-        self.center = P::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
-        let w = (hi.x - lo.x).max(1.0);
-        let h = (hi.y - lo.y).max(1.0);
+    /// Show all `points` plus `pad` metres on each side, as the screen is turned.
+    fn fit(&mut self, rect: Rect, points: impl Iterator<Item = P>, pad: f32) {
+        let (right, up) = self.axes();
+        let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for p in points {
+            let (x, y) = (p.dot(right), p.dot(up));
+            (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+        }
+        if x0 > x1 {
+            return;
+        }
+        self.center = right * ((x0 + x1) / 2.0) + up * ((y0 + y1) / 2.0);
+        let w = (x1 - x0 + 2.0 * pad).max(1.0);
+        let h = (y1 - y0 + 2.0 * pad).max(1.0);
         self.scale = (rect.width() / w).min(rect.height() / h) * 0.9;
     }
 }
@@ -77,20 +104,23 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
     let painter = ui.painter_at(rect);
     let ap = &sim.airport;
 
+    if view.up.is_none() {
+        view.up = Some(ap.radar_up);
+    }
     if let Some(p) = view.fit_request.take() {
-        let (lo, hi) = ap.bounds();
-        let pad = P::new(150.0, 150.0);
+        let pts = || ap.nodes.iter().map(|n| n.pos).chain(ap.runways.iter().flat_map(|r| r.ends));
         match p {
-            Preset::Ground => view.fit(rect, lo - pad, hi + pad),
-            Preset::Tower => view.fit(rect, lo - P::new(2500.0, 2500.0), hi + P::new(2500.0, 2500.0)),
-            Preset::Approach => view.fit(rect, P::new(-12.0 * NM, -6.0 * NM), P::new(12.0 * NM, 6.0 * NM)),
+            Preset::Ground => view.fit(rect, pts(), 150.0),
+            Preset::Tower => view.fit(rect, pts(), 2500.0),
+            Preset::Approach => view.fit(rect, [P::default()].into_iter(), 9.0 * NM),
         }
     }
 
     // Pan and zoom.
     if response.dragged() {
         let d = response.drag_delta();
-        view.center += P::new(-d.x / view.scale, d.y / view.scale);
+        let (right, up) = view.axes();
+        view.center += up * (d.y / view.scale) - right * (d.x / view.scale);
     }
     if response.hovered() {
         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -206,9 +236,11 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
                         Stroke::new(px(4.0).max(2.5), HOLD),
                     );
                     if view.scale > 0.12 {
-                        let side = if perp.x >= 0.0 { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER };
+                        let end = s(n.pos + perp * half);
+                        let rightward = end.x >= s(n.pos).x;
+                        let side = if rightward { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER };
                         painter.text(
-                            s(n.pos + perp * half) + vec2(if perp.x >= 0.0 { 4.0 } else { -4.0 }, 0.0),
+                            end + vec2(if rightward { 4.0 } else { -4.0 }, 0.0),
                             side,
                             &n.name,
                             FontId::monospace(11.0),
@@ -271,6 +303,7 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
     let o = pos2(rect.left() + 14.0, rect.bottom() - 16.0);
     painter.line_segment([o, o + vec2(bar_m * view.scale, 0.0)], Stroke::new(2.0, Color32::GRAY));
     let txt = if bar_m >= NM { format!("{:.0} NM", bar_m / NM) } else { format!("{bar_m:.0} m") };
+    north_arrow(&painter, rect.left_bottom() + vec2(30.0, -60.0), view.up());
     painter.text(o + vec2(0.0, -4.0), Align2::LEFT_BOTTOM, txt, FontId::monospace(11.0), Color32::GRAY);
     if !ap.attribution.is_empty() {
         painter.text(
@@ -337,7 +370,7 @@ fn draw_aircraft(
     };
     let color = if sel { Color32::WHITE } else { base };
     let c = view.to_screen(rect, a.pos);
-    let h = a.heading.to_radians();
+    let h = (a.heading - view.up()).to_radians();
     let fwd = vec2(h.sin(), -h.cos());
     let right = vec2(h.cos(), h.sin());
 
@@ -415,4 +448,19 @@ fn draw_aircraft(
         painter.rect_stroke(lr.expand(3.0), 2.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Middle);
     }
     target_rect.union(lr)
+}
+
+/// Small compass needle showing where north is on the turned map.
+fn north_arrow(painter: &egui::Painter, c: Pos2, up: f32) {
+    let a = (-up).to_radians();
+    let dir = vec2(a.sin(), -a.cos());
+    let side = vec2(-dir.y, dir.x);
+    let col = Color32::from_gray(170);
+    painter.add(Shape::convex_polygon(
+        vec![c + dir * 16.0, c + side * 5.0 - dir * 6.0, c - side * 5.0 - dir * 6.0],
+        col,
+        Stroke::NONE,
+    ));
+    painter.line_segment([c - dir * 12.0, c], Stroke::new(1.5, col));
+    painter.text(c + dir * 26.0, Align2::CENTER_CENTER, "N", FontId::monospace(12.0), col);
 }

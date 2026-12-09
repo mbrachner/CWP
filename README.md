@@ -64,8 +64,8 @@ and text over 400 characters. `node relay/test.mjs` tests it.
 
 | Area | What it shows |
 |------|---------------|
-| **Top bar** | ICAO and airport chooser, UTC sim clock, wind, ATIS, departure and arrival runways (click to change), pause and sim speed (1–8x), manual traffic spawn, view presets (Ground / Tower / Approach), session stats |
-| **Radar** (centre) | Runways, taxiways with signs, stop bars, stands, extended centreline with 1 NM ticks. Ground targets as aircraft symbols, airborne targets with altitude/speed label, history dots and 30 s speed vector. The selected aircraft's taxi route is drawn dashed. Alerts (runway incursion, occupied runway on short final, ground proximity, go-arounds, late hand-offs) flash top-left. Drag to pan, scroll to zoom, click to select, right-click for an instruction menu. |
+| **Top bar** | ICAO and airport chooser, UTC sim clock, wind, ATIS, departure and arrival runways (click to change), pause and sim speed (1–8x), manual traffic spawn, view presets (Ground / Tower / Approach), map rotation (⟲ / ⟳ in 15° steps, N↑ north up, RWY↔ the airport's default), session stats |
+| **Radar** (centre) | Runways, taxiways with signs, stop bars, stands, extended centreline with 1 NM ticks. Ground targets as aircraft symbols, airborne targets with altitude/speed label, history dots and 30 s speed vector. The selected aircraft's taxi route is drawn dashed. Alerts (runway incursion, occupied runway on short final, ground proximity, go-arounds, late hand-offs) flash top-left. Drag to pan, scroll to zoom, click to select, right-click for an instruction menu. The map can be turned; a north arrow sits above the scale bar. Gardermoen opens with its runways horizontal, south on the left and north on the right. |
 | **Strip bays** (right) | One strip per flight, sorted into Arrivals, Airborne, Runway, Holding point, Taxi, Push/Start, Clearance and Parked. Departures are blue, arrivals amber. Pending pilot requests are highlighted, and buttons offer the instructions that are valid now. |
 | **Log + command line** (bottom) | Radio log with controller phraseology and pilot readbacks; command line with error feedback. |
 
@@ -173,7 +173,9 @@ python3 scripts/import_airportsim.py ../AirportSim/data/layout/engm-layout.json 
 Layouts are JSON in local metres (x east, y north):
 
 - Top level: `icao`, `name`, `elevation_ft`, optional `radio_name` ("Gardermoen" → "Gardermoen Tower"),
-  `attribution`, and `departure_runway` / `arrival_runway` (runway configuration to start with).
+  `attribution`, `departure_runway` / `arrival_runway` (runway configuration to start with), and `radar_up_heading`
+  (heading shown at the top of the radar; 0 or missing = north up). The AirportSim converter sets it so the
+  longest runway lies horizontally with its northern end on the right (286 for Gardermoen).
 - `runways`: width and two ends (`name`, `x`, `y` of the threshold).
 - `nodes`: `id`, `x`, `y`, `kind` (`taxiway`, `holding`, `runway`, `stand`), and a display `name` for stands and holding points.
   Holding points may give `runway_node` (the runway node they protect). Without it, the nearest runway node reachable within 800 m is used.
