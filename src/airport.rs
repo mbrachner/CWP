@@ -48,6 +48,13 @@ struct EdgeDef {
 }
 
 #[derive(Deserialize)]
+struct SignDef {
+    text: String,
+    x: f32,
+    y: f32,
+}
+
+#[derive(Deserialize)]
 struct RunwayEndDef {
     name: String,
     x: f32,
@@ -77,6 +84,9 @@ struct AirportDef {
     /// Heading shown at the top of the radar (0 = north up).
     #[serde(default)]
     radar_up_heading: Option<f32>,
+    /// Taxiway sign positions (e.g. from the AIP aerodrome chart).
+    #[serde(default)]
+    signs: Vec<SignDef>,
     runways: Vec<RunwayDef>,
     nodes: Vec<NodeDef>,
     edges: Vec<EdgeDef>,
@@ -149,6 +159,8 @@ pub struct Airport {
     pub default_arrival: Option<String>,
     /// Heading shown at the top of the radar by default (0 = north up).
     pub radar_up: f32,
+    /// Taxiway signs at fixed positions: text and place. Taxiways without one get an automatic sign.
+    pub signs: Vec<(String, P)>,
     pub runways: Vec<Runway>,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
@@ -211,6 +223,7 @@ impl Airport {
             default_departure: def.departure_runway,
             default_arrival: def.arrival_runway,
             radar_up: def.radar_up_heading.unwrap_or(0.0).rem_euclid(360.0),
+            signs: def.signs.into_iter().map(|s| (s.text, P::new(s.x, s.y))).collect(),
             runways,
             nodes,
             edges,
@@ -553,6 +566,27 @@ mod tests {
         let rel = crate::geo::angle_diff(ap.runway_end("01L").unwrap().heading, ap.radar_up + 90.0);
         assert!(rel.abs() < 1.0, "{rel}");
         assert_eq!(Airport::demo().radar_up, 0.0);
+    }
+
+    #[test]
+    fn engm_signs_from_the_chart() {
+        let ap = Airport::from_json(Airport::BUILTIN[0].1).unwrap();
+        assert!(ap.signs.len() > 70);
+        // Each sign names a taxiway of the layout and sits close to it.
+        for (text, p) in &ap.signs {
+            let near = ap
+                .edges
+                .iter()
+                .filter(|e| &e.taxiway == text)
+                .map(|e| {
+                    let (a, b) = (ap.nodes[e.a].pos, ap.nodes[e.b].pos);
+                    let d = b - a;
+                    let t = ((*p - a).dot(d) / d.dot(d).max(1e-6)).clamp(0.0, 1.0);
+                    p.dist(a + d * t)
+                })
+                .fold(f32::MAX, f32::min);
+            assert!(near < 100.0, "sign {text} is {near} m from its taxiway");
+        }
     }
 
     #[test]

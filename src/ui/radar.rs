@@ -218,9 +218,14 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
             done.push(&e.taxiway);
             let mid = (ap.nodes[longest.a].pos + ap.nodes[longest.b].pos) * 0.5;
             let named_hp = ap.nodes.iter().any(|n| n.kind == NodeKind::Holding && n.name == e.taxiway);
-            if !named_hp {
+            // Taxiways with signs from the layout (the AIP chart) are drawn below.
+            let charted = ap.signs.iter().any(|(t, _)| *t == e.taxiway);
+            if !named_hp && !charted {
                 sign(&painter, s(mid), &e.taxiway);
             }
+        }
+        for (text, p) in &ap.signs {
+            sign(&painter, s(*p), text);
         }
     }
 

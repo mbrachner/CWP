@@ -168,6 +168,14 @@ To regenerate the Gardermoen file from an AirportSim checkout:
 python3 scripts/import_airportsim.py ../AirportSim/data/layout/engm-layout.json assets/airports/engm.json
 ```
 
+The taxiway signs are placed as on the AIP aerodrome chart (AD 2 ENGM 2-1). The script ties the chart to the
+layout by its runways (ends match to within 9 m) and writes every taxiway label of the chart into the layout's
+`signs`; run it again after regenerating the file (needs `pip install pymupdf`):
+
+```bash
+python3 scripts/chart_signs.py EN-AD-2.ENGM-en.pdf assets/airports/engm.json
+```
+
 ### File format
 
 Layouts are JSON in local metres (x east, y north):
@@ -176,6 +184,8 @@ Layouts are JSON in local metres (x east, y north):
   `attribution`, `departure_runway` / `arrival_runway` (runway configuration to start with), and `radar_up_heading`
   (heading shown at the top of the radar; 0 or missing = north up). The AirportSim converter sets it so the
   longest runway lies horizontally with its northern end on the right (286 for Gardermoen).
+- `signs` (optional): taxiway signs at fixed places, `text`, `x`, `y`. A taxiway without one gets a sign at the
+  middle of its longest segment.
 - `runways`: width and two ends (`name`, `x`, `y` of the threshold).
 - `nodes`: `id`, `x`, `y`, `kind` (`taxiway`, `holding`, `runway`, `stand`), and a display `name` for stands and holding points.
   Holding points may give `runway_node` (the runway node they protect). Without it, the nearest runway node reachable within 800 m is used.
