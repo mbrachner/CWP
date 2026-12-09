@@ -16,8 +16,8 @@ pub const FALLBACK_VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
 pub const MAX_TEXT: usize = 400;
 /// Speaking speed asked of ElevenLabs: its maximum (the API accepts 0.7–1.2).
 pub const SPEED: f32 = 1.2;
-/// Pilots talk faster still: playback tempo on top of `SPEED`, pitch kept (1.2 = 20 % faster).
-pub const PLAYBACK_TEMPO: f32 = 1.2;
+/// Pilots talk faster still: playback tempo on top of `SPEED`, pitch kept (1.1 = 10 % faster).
+pub const PLAYBACK_TEMPO: f32 = 1.1;
 
 /// JSON body of a text-to-speech request.
 pub fn request_json(text: &str) -> serde_json::Value {
