@@ -313,6 +313,7 @@ impl Airport {
     /// Built-in airports: (file name, JSON). The first one opens by default.
     pub const BUILTIN: &'static [(&'static str, &'static str)] = &[
         ("ENBR Bergen Flesland", include_str!("../assets/airports/enbr.json")),
+        ("ENTC Tromsø Langnes", include_str!("../assets/airports/entc.json")),
         ("ENGM Oslo Gardermoen", include_str!("../assets/airports/engm.json")),
         ("ZZDF Demo Field", include_str!("../assets/airports/demo.json")),
     ];
@@ -423,6 +424,26 @@ impl Airport {
     /// Path from a holding point onto its runway (holding point excluded).
     pub fn line_up_path(&self, h: NodeId) -> Option<Vec<NodeId>> {
         self.hold(h).map(|hold| hold.path[1..].to_vec())
+    }
+
+    /// Path from a holding point onto its runway and back along the centre line to the runway
+    /// node closest to the threshold of `end` (holding point excluded), for airports whose
+    /// runway ends have no taxiway: the aircraft backtracks and turns on the pad.
+    /// None if the runway has no node behind the holding point's entry.
+    pub fn backtrack_path(&self, h: NodeId, end: &RunwayEnd) -> Option<Vec<NodeId>> {
+        let hold = self.hold(h).filter(|hold| hold.runway == end.runway)?;
+        let along = |v: NodeId| (self.nodes[v].pos - end.threshold).dot(end.dir);
+        let on_runway = |v: NodeId| {
+            self.nodes[v].kind == NodeKind::Runway && self.runway_at(self.nodes[v].pos, 10.0) == Some(end.runway)
+        };
+        let first = (0..self.nodes.len()).filter(|&v| on_runway(v)).min_by(|&a, &b| along(a).total_cmp(&along(b)))?;
+        if along(hold.runway_node) - along(first) < 50.0 {
+            return None;
+        }
+        let back = self.search(hold.runway_node, |v| v == first, on_runway, |_| true, f32::INFINITY)?;
+        let mut path = hold.path[1..].to_vec();
+        path.extend(&back[1..]);
+        Some(path)
     }
 
     /// The first usable exit more than `min_ahead` metres ahead of `pos` for an aircraft rolling
@@ -611,6 +632,42 @@ mod tests {
                 assert!(ap.pushback_path(s).is_some(), "stand {} cannot push back", ap.nodes[s].name);
             }
             let (path, _) = ap.exit_ahead(&end, end.threshold + end.dir * 1500.0, 15.0).unwrap();
+            assert!(ap.runway_at(ap.nodes[*path.last().unwrap()].pos, 5.0).is_none(), "{rwy}: exit ends on the runway");
+        }
+    }
+
+    fn entc() -> Airport {
+        Airport::from_json(include_str!("../assets/airports/entc.json")).unwrap()
+    }
+
+    #[test]
+    fn entc_loads() {
+        let ap = entc();
+        assert_eq!((ap.icao.as_str(), ap.radio_name.as_str()), ("ENTC", "Tromsø"));
+        assert_eq!(ap.runways.len(), 1);
+        assert_eq!(ap.stands().len(), 19);
+        assert_eq!(ap.traffic.sid_fixes.len(), 8);
+        let rel = crate::geo::angle_diff(ap.runway_end("36").unwrap().heading, ap.radar_up + 90.0);
+        assert!(rel.abs() < 1.0, "{rel}");
+        assert!(ap.signs.len() >= 7);
+        signs_near_their_taxiways(&ap, 25.0);
+    }
+
+    #[test]
+    fn entc_departure_holds_and_every_stand() {
+        let ap = entc();
+        // The runway ends have no parallel taxiway: departures use A (36) and E (18), as the AIP's declared TORA.
+        for (rwy, hp, tora) in [("18", "E", 1685.0), ("36", "A", 2033.0)] {
+            let end = ap.runway_end(rwy).unwrap();
+            let h = ap.holding_for_end(&end).unwrap();
+            assert_eq!(ap.nodes[h].name, hp, "runway {rwy}");
+            assert!((ap.remaining_from(h, &end) - tora).abs() < 60.0, "runway {rwy}");
+            for s in ap.stands() {
+                let entry = ap.stand_entry(s).unwrap_or_else(|| panic!("stand {} has no entry", ap.nodes[s].name));
+                assert!(ap.route(entry, h, &[]).is_some(), "stand {} cannot taxi to {rwy}", ap.nodes[s].name);
+                assert!(ap.pushback_path(s).is_some(), "stand {} cannot push back", ap.nodes[s].name);
+            }
+            let (path, _) = ap.exit_ahead(&end, end.threshold + end.dir * 1200.0, 15.0).unwrap();
             assert!(ap.runway_at(ap.nodes[*path.last().unwrap()].pos, 5.0).is_none(), "{rwy}: exit ends on the runway");
         }
     }

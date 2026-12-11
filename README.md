@@ -65,7 +65,7 @@ and text over 400 characters. `node relay/test.mjs` tests it.
 | Area | What it shows |
 |------|---------------|
 | **Top bar** | ICAO and airport chooser, UTC sim clock, wind, ATIS, departure and arrival runways (click to change), pause and sim speed (1–8x), manual traffic spawn, view presets (Ground / Tower / Approach), map rotation (⟲ / ⟳ in 15° steps, N↑ north up, RWY↔ the airport's default), session stats |
-| **Radar** (centre) | Runways, taxiways with signs, stop bars, stands, extended centreline with 1 NM ticks. Ground targets as aircraft symbols, airborne targets with altitude/speed label, history dots and 30 s speed vector. The selected aircraft's taxi route is drawn dashed. Alerts (runway incursion, occupied runway on short final, ground proximity, go-arounds, late hand-offs) flash top-left. Drag to pan, scroll to zoom, click to select, right-click for an instruction menu. The map can be turned; a north arrow sits above the scale bar. Gardermoen and Bergen open with their runways horizontal, south on the left and north on the right. |
+| **Radar** (centre) | Runways, taxiways with signs, stop bars, stands, extended centreline with 1 NM ticks. Ground targets as aircraft symbols, airborne targets with altitude/speed label, history dots and 30 s speed vector. The selected aircraft's taxi route is drawn dashed. Alerts (runway incursion, occupied runway on short final, ground proximity, go-arounds, late hand-offs) flash top-left. Drag to pan, scroll to zoom, click to select, right-click for an instruction menu. The map can be turned; a north arrow sits above the scale bar. Gardermoen, Bergen and Tromsø open with their runways horizontal, south on the left and north on the right. |
 | **Strip bays** (right) | One strip per flight, sorted into Arrivals, Airborne, Runway, Holding point, Taxi, Push/Start, Clearance and Parked. Departures are blue, arrivals amber. Pending pilot requests are highlighted, and buttons offer the instructions that are valid now. |
 | **Log + command line** (bottom) | Radio log with controller phraseology and pilot readbacks; command line with error feedback. |
 
@@ -157,7 +157,9 @@ uses the relay (`/speak`, `/voices`) and turns on once the relay password is sav
 ## Traffic behaviour
 
 - Departures appear at free stands and request clearance, then pushback, then taxi. At the holding point they report ready.
-  Intersection departures are refused if there is less than 1800 m of runway remaining.
+  Intersection departures are refused if there is less than 1800 m of runway remaining. Where no holding point of
+  the runway end gives 1800 m (Tromsø 18), line-up and take-off clearances include a backtrack instead
+  ("runway 18, backtrack, line up and wait"): the aircraft taxis down the runway to the threshold and turns.
 - Arrivals appear on a 3° glide path (10 NM, ≥ 3.5 NM apart), call established and remind you at 3 NM. They go
   around automatically without landing clearance by 1 NM, or if the runway is occupied at short final. After landing
   they vacate at the first suitable exit and request taxi. On stand they turn round into a new departure.
@@ -170,6 +172,7 @@ uses the relay (`/speak`, `/voices`) and turns on once the relay password is sav
 | Airport | File | Source |
 |---------|------|--------|
 | **ENBR Bergen Flesland** (default) | `assets/airports/enbr.json` | Converted from the [AirportSim](https://github.com/mbrachner/AirportSim) layout (OpenStreetMap geometry, AIP Norway AIRAC 26 NOV 2026) |
+| **ENTC Tromsø Langnes** | `assets/airports/entc.json` | Converted from the [AirportSim](https://github.com/mbrachner/AirportSim) layout (OpenStreetMap geometry, AIP Norway data, taxiways F, G and W from the AIP chart) |
 | **ENGM Oslo Gardermoen** | `assets/airports/engm.json` | Converted from the [AirportSim](https://github.com/mbrachner/AirportSim) layout (OpenStreetMap geometry, AIP Norway data) |
 | ZZDF Demo Field | `assets/airports/demo.json` | Fictional single-runway field |
 
@@ -190,10 +193,19 @@ REKLI). Not modelled: helicopters (the heli aprons and TWY Y operations), stand 
 OpenStreetMap), and the displaced thresholds: the runway runs between the pavement ends, so landings touch down
 about 265 m before the real thresholds.
 
+Tromsø (Tromsø Tower) has one runway, 18/36, and opens on 36. The runway ends have no taxiway, so
+departures enter at A (36, 1990 m ahead) or E (18, 1697 m): from E they backtrack to the threshold of 18. It has
+19 AIP stands (1, 12–26, and 55–57 in the north) and holding points A–E; the de-ice pads 40–42 are not used.
+Holding points H and J are east of the runway and left out, like Gardermoen's remote stands. Traffic is northern
+Norway's: Norwegian, SAS, Widerøe and Norse with Dash 8s and narrow-bodies, plus a few European carriers, to
+Oslo, Bergen, Bodø, Alta, Kirkenes, Longyearbyen and European hubs, with SIDs to AMIMO, ERPUG, EVANI, GILGU, LITPI,
+LOMVI, MOKAX and ROSKO. The new taxiways F, G and W and the central de-ice area are not in OpenStreetMap yet, so
+AirportSim adds them from the AIP chart (`data/osm/entc-supplement.json` there).
+
 Map data © OpenStreetMap contributors, available under the [ODbL](https://opendatacommons.org/licenses/odbl/).
 The AIP values are transcribed for simulation only. **Not for navigation.**
 
-To regenerate an airport file from an AirportSim checkout (its `traffic` and `signs` are kept):
+To regenerate an airport file from an AirportSim checkout (its `traffic`, `signs` and `radio_name` are kept):
 
 ```bash
 python3 scripts/import_airportsim.py ../AirportSim/data/layout/engm-layout.json assets/airports/engm.json
@@ -203,12 +215,22 @@ python3 scripts/import_airportsim.py ../AirportSim/data/layout/engm-layout.json 
 python3 scripts/import_airportsim.py ../AirportSim/data/layout/enbr-layout.json assets/airports/enbr.json
 ```
 
+```bash
+python3 scripts/import_airportsim.py ../AirportSim/data/layout/entc-layout.json assets/airports/entc.json
+```
+
 The taxiway signs are placed as on the AIP aerodrome chart (AD 2 ENGM 2-1). The script ties the chart to the
 layout by its runways (ends match to within 9 m) and writes every taxiway label of the chart into the layout's
 `signs`; run it again after regenerating the file (needs `pip install pymupdf`):
 
 ```bash
 python3 scripts/chart_signs.py EN-AD-2.ENGM-en.pdf assets/airports/engm.json
+```
+
+Tromsø's signs come the same way from its aerodrome chart (AD 2 ENTC 2-1):
+
+```bash
+python3 scripts/chart_signs.py AD2-ENTC-2-1.pdf assets/airports/entc.json
 ```
 
 Bergen's aerodrome chart (AD 2 ENBR 2-1) is a scanned image, so its label positions were read once from the

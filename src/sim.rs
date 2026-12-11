@@ -11,6 +11,8 @@ const VR: f32 = 145.0 * KT;
 const GLIDE_TAN: f32 = 0.052_408; // tan(3°)
 const AIM_POINT: f32 = 300.0;
 const BLOCK_DIST: f32 = 70.0;
+/// Shortest take-off run a departure accepts; from a shorter entry it backtracks if it can.
+const MIN_TORA: f32 = 1800.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -754,7 +756,10 @@ impl Sim {
         Ok(())
     }
 
-    fn line_up_setup(&mut self, i: usize) -> Result<(), String> {
+    /// Line-up path for the aircraft at a holding point, and whether it backtracks. An entry with
+    /// less than `MIN_TORA` ahead backtracks to the threshold, but only where no holding point
+    /// of that runway end gives `MIN_TORA` (no taxiway to the threshold, as at Tromsø).
+    fn line_up_plan(&mut self, i: usize) -> Result<(Vec<NodeId>, bool), String> {
         let a = &self.aircraft[i];
         let h = a.node.ok_or("aircraft position unknown")?;
         let ap = &self.airport;
@@ -763,22 +768,31 @@ impl Sim {
         if hold.runway != end.runway {
             return Err(format!("{}: holding point {} is not for runway {}", a.callsign, ap.nodes[h].name, end.name));
         }
-        let path = ap.line_up_path(h).ok_or("no path onto the runway")?;
         let remaining = ap.remaining_from(h, &end);
-        if remaining < 1800.0 {
-            let cs = a.callsign.clone();
-            self.pilot(
-                &cs,
-                format!("Negative, {cs} requires more runway than {remaining:.0} m from {}.", ap.nodes[h].name),
-            );
-            return Err(format!("{cs}: not enough runway remaining ({remaining:.0} m)"));
+        if remaining >= MIN_TORA {
+            return Ok((ap.line_up_path(h).ok_or("no path onto the runway")?, false));
         }
+        let full = ap.holding_for_end(&end).map_or(0.0, |f| ap.remaining_from(f, &end));
+        if full < MIN_TORA
+            && let Some(path) = ap.backtrack_path(h, &end)
+        {
+            let from = path.last().map_or(0.0, |&n| (end.far - ap.nodes[n].pos).dot(end.dir));
+            if from >= MIN_TORA {
+                return Ok((path, true));
+            }
+        }
+        let cs = a.callsign.clone();
+        let msg = format!("Negative, {cs} requires more runway than {remaining:.0} m from {}.", ap.nodes[h].name);
+        self.pilot(&cs, msg);
+        Err(format!("{cs}: not enough runway remaining ({remaining:.0} m)"))
+    }
+
+    fn line_up_setup(&mut self, i: usize, path: Vec<NodeId>) {
         let a = &mut self.aircraft[i];
         a.route = path;
         a.request = None;
         a.pending = None;
         a.set_phase(Phase::LiningUp);
-        Ok(())
     }
 
     pub fn line_up(&mut self, id: u32) -> Result<(), String> {
@@ -787,9 +801,14 @@ impl Sim {
             return Err(self.unable(i, "line up"));
         }
         let (cs, rwy) = (self.aircraft[i].callsign.clone(), self.aircraft[i].runway.clone());
-        self.atc(format!("{cs}, runway {rwy}, line up and wait."));
-        self.line_up_setup(i)?;
-        self.pilot(&cs, format!("Lining up and waiting runway {rwy}, {cs}."));
+        let plan = self.line_up_plan(i);
+        let back = if matches!(plan, Ok((_, true))) { "backtrack, " } else { "" };
+        self.atc(format!("{cs}, runway {rwy}, {back}line up and wait."));
+        let (path, _) = plan?;
+        self.line_up_setup(i, path);
+        let back = if back.is_empty() { "" } else { "Backtracking, " };
+        let lining = if back.is_empty() { "Lining up" } else { "lining up" };
+        self.pilot(&cs, format!("{back}{lining} and waiting runway {rwy}, {cs}."));
         Ok(())
     }
 
@@ -801,9 +820,12 @@ impl Sim {
         }
         let (cs, rwy) = (self.aircraft[i].callsign.clone(), self.aircraft[i].runway.clone());
         let wind = self.wind();
-        self.atc(format!("{cs}, wind {wind}, runway {rwy}, cleared for take-off."));
-        if phase == Phase::HoldingShort {
-            self.line_up_setup(i)?;
+        let plan = (phase == Phase::HoldingShort).then(|| self.line_up_plan(i));
+        let back = if matches!(plan, Some(Ok((_, true)))) { "backtrack, " } else { "" };
+        self.atc(format!("{cs}, wind {wind}, runway {rwy}, {back}cleared for take-off."));
+        if let Some(plan) = plan {
+            let (path, _) = plan?;
+            self.line_up_setup(i, path);
         }
         let a = &mut self.aircraft[i];
         a.cleared_takeoff = true;
@@ -1157,7 +1179,9 @@ fn tick(a: &mut Aircraft, ap: &Airport, snap: &[Snap], dt: f32, tower: &str, evs
         Phase::HoldingShort => a.gs = 0.0,
         Phase::LiningUp => {
             a.blocked = false;
-            if follow(a, ap, dt, 5.0)
+            // Backtracking along the runway goes at taxi speed; the turn onto it is slow.
+            let backtrack = a.route.last().is_some_and(|&n| ap.nodes[n].pos.dist(a.pos) > 150.0);
+            if follow(a, ap, dt, if backtrack { TAXI_SPEED } else { 5.0 })
                 && let Some(e) = &end
             {
                 a.heading = turn_toward(a.heading, e.heading, 15.0 * dt);
@@ -1406,6 +1430,47 @@ mod tests {
         assert_eq!(s.stats.go_arounds, 0);
         s.taxi(arr, None, &[]).unwrap();
         run_until(&mut s, arr, Phase::Parked, 1500.0);
+    }
+
+    #[test]
+    fn entc_single_runway_cycle() {
+        for rwy in ["36", "18"] {
+            let ap = Airport::from_json(include_str!("../assets/airports/entc.json")).unwrap();
+            let mut s = Sim::new(ap, 7);
+            s.auto_traffic = false;
+            s.dep_runway = rwy.to_string();
+            s.arr_runway = rwy.to_string();
+            assert_eq!(s.tower_name(), "Tromsø Tower");
+            let dep = s.spawn_departure(Some(1.0)).unwrap();
+            s.clearance(dep).unwrap();
+            let fix = s.get(dep).unwrap().sid.clone().unwrap();
+            assert!(s.airport.traffic.sid_fixes.iter().any(|f| fix.starts_with(f.as_str())), "{fix}");
+            s.pushback(dep).unwrap();
+            run_until(&mut s, dep, Phase::ReadyTaxi, 300.0);
+            s.taxi(dep, None, &[]).unwrap();
+            run_until(&mut s, dep, Phase::HoldingShort, 1500.0);
+            s.line_up(dep).unwrap();
+            run_until(&mut s, dep, Phase::LinedUp, 400.0);
+            // From E, 18 has 1697 m ahead: the departure backtracks to the threshold and turns.
+            let end = s.airport.runway_end(rwy).unwrap();
+            let a = s.get(dep).unwrap();
+            let ahead = (end.far - a.pos).dot(end.dir);
+            assert!(crate::geo::angle_diff(a.heading, end.heading).abs() < 1.0);
+            if rwy == "18" {
+                assert!(ahead > 2300.0, "{ahead}");
+                assert!(s.log.iter().any(|l| l.text.contains("backtrack, line up")));
+            } else {
+                assert!((ahead - 1990.0).abs() < 20.0, "{ahead}");
+            }
+            s.takeoff(dep).unwrap();
+            run_until(&mut s, dep, Phase::Airborne, 200.0);
+            let arr = s.spawn_arrival(4.0).unwrap();
+            s.land(arr).unwrap();
+            run_until(&mut s, arr, Phase::Vacated, 600.0);
+            assert_eq!(s.stats.go_arounds, 0, "runway {rwy}");
+            s.taxi(arr, None, &[]).unwrap();
+            run_until(&mut s, arr, Phase::Parked, 1500.0);
+        }
     }
 
     #[test]

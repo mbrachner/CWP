@@ -11,7 +11,7 @@ What is kept:
   (de-ice bays and unlisted stands become ordinary taxi points)
 
 Approach / departure fixes are dropped: the CWP computes its own final approach.
-If the destination file exists, its "traffic" and "signs" (not part of the layout) are kept.
+If the destination file exists, its "traffic", "signs" and "radio_name" (not part of the layout) are kept.
 """
 
 import json
@@ -51,7 +51,7 @@ def radar_up_heading(runways):
 
 
 # Keys of a CWP airport file that are not made from the layout.
-KEEP = ("traffic", "signs")
+KEEP = ("traffic", "signs", "radio_name")
 
 
 def write(layout, dst):

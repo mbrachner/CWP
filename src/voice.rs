@@ -640,6 +640,8 @@ const PLACES: &[(&str, &str)] = &[
     ("ENAL", "Ålesund"),
     ("ENHD", "Haugesund"),
     ("ENKR", "Kirkenes"),
+    ("ENAT", "Alta"),
+    ("ENSB", "Longyearbyen"),
     ("EDDF", "Frankfurt"),
     ("EFHK", "Helsinki"),
     ("LEPA", "Palma"),
