@@ -151,7 +151,7 @@ impl Aircraft {
     }
     /// Callsign as the controller sees it: unknown traffic has none.
     pub fn shown_name(&self) -> &str {
-        if self.unknown { "UNKNOWN" } else { &self.callsign }
+        if self.unknown { UNKNOWN_STATION } else { &self.callsign }
     }
     fn set_phase(&mut self, p: Phase) {
         self.phase = p;
@@ -301,6 +301,9 @@ impl Alert {
         format!("{}|{}|{:?}", self.text, self.location, self.ids)
     }
 }
+
+/// How a station without a callsign (unknown traffic) appears in the log.
+pub const UNKNOWN_STATION: &str = "UNKNOWN";
 
 /// Where an aircraft is, for the alert window.
 fn where_is(ap: &Airport, a: &Aircraft) -> String {
@@ -530,6 +533,9 @@ impl Sim {
         ac.node = Some(route[0]);
         ac.route = route[1..].to_vec();
         self.aircraft.push(ac);
+        if let Some(text) = &f.says {
+            self.pilot(UNKNOWN_STATION, text.clone());
+        }
         Ok(())
     }
 
@@ -1835,6 +1841,10 @@ mod scenario_tests {
         let n = a.node.unwrap();
         assert!(s.airport.edges.iter().any(|e| e.taxiway == "Y" && (e.a == n || e.b == n)), "not on Y");
         assert!(s.actions(a).is_empty());
+        // One call on the frequency when he appears, without a callsign.
+        let calls: Vec<&LogEntry> = s.log.iter().filter(|l| l.who == Who::Pilot(UNKNOWN_STATION.into())).collect();
+        assert_eq!(calls.len(), 1);
+        assert_eq!((calls[0].time.round(), calls[0].text.as_str()), (60.0, "Ho, ho, ho!"));
         // SMAS-style NON COOP alert: ALARM while it moves, INFORMATION on the stand.
         let al = s.alert_for(santa).expect("NON COOP alert");
         assert_eq!((al.stage, al.text.as_str(), al.location.as_str()), (Stage::Alarm, "NON COOP", "TWY Y"));

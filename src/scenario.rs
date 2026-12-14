@@ -60,6 +60,10 @@ pub struct Flight {
     /// instructions.
     #[serde(default)]
     pub land_on: Option<String>,
+    /// Unknown traffic: what it says on the frequency when it appears, as "UNKNOWN" (it never
+    /// gives a callsign).
+    #[serde(default)]
+    pub says: Option<String>,
 }
 
 impl Flight {

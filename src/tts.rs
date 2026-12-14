@@ -101,8 +101,17 @@ pub const ACCENTS: &[(&str, &[&str], &[&str])] = &[
 /// slow and jolly. Eric (premade, about 6.5) is the fallback.
 pub const CONTROLLER_VOICES: &[&str] = &["s2xtA7B2CTXPPlJzch1v", "cjVigY5qzO86Huf0OWal"];
 
+/// "Bill": deep, slow and jolly; too slow for the controller, right for an unknown station.
+pub const UNKNOWN_STATION_VOICE: &str = "pqHfZKP75CvOlQylNhV4";
+
 /// Voices to try for a pilot, in order: the accent of the airline (if listed), then `pool`.
 pub fn pilot_voices(callsign: &str, pool: &[String]) -> Vec<String> {
+    if callsign == crate::sim::UNKNOWN_STATION {
+        // Unknown traffic (Santa on the Bergen evening): a deep, slow, jolly voice.
+        let mut out = vec![UNKNOWN_STATION_VOICE.to_string()];
+        out.extend(pool.first().cloned());
+        return out;
+    }
     let airline: String = callsign.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
     let mut out = Vec::new();
     if let Some((_, _, voices)) = ACCENTS.iter().find(|(_, airlines, _)| airlines.contains(&airline.as_str())) {

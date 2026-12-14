@@ -12,6 +12,6 @@
   {"at": 60, "callsign": "NAX603", "type": "B738", "stand": "25", "from": "ENGM", "final_nm": 10},
   {"at": 300, "callsign": "SAS2873", "type": "A20N", "stand": "26", "to": "ENGM", "call": 20},
   {"at": 480, "callsign": "WIF953", "type": "DH8D", "stand": "3", "from": "ENBO", "final_nm": 10},
-  {"at": 60, "callsign": "SANTA", "type": "SLEI", "stand": "28", "land_on": "Y"}
+  {"at": 60, "callsign": "SANTA", "type": "SLEI", "stand": "28", "land_on": "Y", "says": "Ho, ho, ho!"}
  ]
 }
