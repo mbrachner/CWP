@@ -20,8 +20,8 @@
 use crate::sim::Sim;
 
 const KEYWORDS: &[&str] = &[
-    "CLR", "CLEAR", "PUSH", "PB", "TAXI", "TX", "HOLD", "CONT", "CONTINUE", "LU", "LINEUP", "CTO", "TO", "CTL", "LAND",
-    "GA", "HO", "CONTACT",
+    "CLR", "CLEAR", "PUSH", "PB", "TAXI", "TX", "HOLD", "CONT", "CONTINUE", "LU", "LINEUP", "CTO", "TO", "CTN", "CTL",
+    "LAND", "GA", "HO", "CONTACT",
 ];
 
 /// Execute a command line. Returns the id of the aircraft addressed, if any.
@@ -100,6 +100,7 @@ pub fn execute(sim: &mut Sim, input: &str, selected: Option<u32>) -> Result<Opti
             "CONT" | "CONTINUE" => sim.hold(id, false)?,
             "LU" | "LINEUP" => sim.line_up(id)?,
             "CTO" | "TO" => sim.takeoff(id)?,
+            "CTN" => sim.continue_approach(id)?,
             "CTL" | "LAND" => sim.land(id)?,
             "GA" => sim.go_around(id)?,
             "HO" | "CONTACT" => sim.handoff(id)?,
@@ -128,5 +129,27 @@ mod tests {
         assert_eq!(s.get(id).unwrap().phase, Phase::Taxiing);
         assert!(execute(&mut s, "CTL", Some(id)).is_err());
         assert!(execute(&mut s, "XYZ123 CTO", None).is_err());
+    }
+
+    /// CTN answers the call-in but is no landing clearance: CTL is still offered, and without it
+    /// the pilot asks again and finally goes around.
+    #[test]
+    fn continue_approach_is_not_a_landing_clearance() {
+        use crate::sim::Action;
+        let mut s = Sim::new(Airport::demo(), 3);
+        s.auto_traffic = false;
+        let id = s.spawn_arrival(6.0).unwrap();
+        s.run_for(5.0);
+        let a = s.get(id).unwrap();
+        assert_eq!(s.actions(a), [Action::ContinueApproach, Action::Land, Action::GoAround]);
+        execute(&mut s, "CTN", Some(id)).unwrap();
+        let a = s.get(id).unwrap();
+        assert!(a.continuing && !a.cleared_land && a.request.is_none());
+        assert_eq!(s.actions(a), [Action::Land, Action::GoAround]);
+        assert!(s.log.iter().any(|l| l.text.contains("continue approach runway")));
+        s.run_for(300.0);
+        assert!(s.log.iter().any(|l| l.text.contains("request landing clearance")));
+        assert!(s.get(id).is_none_or(|a| a.phase != Phase::LandingRoll));
+        assert!(s.log.iter().any(|l| l.text.to_lowercase().contains("going around")), "no go-around");
     }
 }

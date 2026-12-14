@@ -82,6 +82,7 @@ selected aircraft; several instructions can be chained (`DLH123 LU CTO`). Case-i
 | `HOLD` / `CONT` | F8 / F9 | Hold position / continue taxi |
 | `LU` | F4 | Line up and wait |
 | `CTO` | F5 | Cleared for take-off (lines up first if needed) |
+| `CTN` | F10 | Continue approach: answers the call-in "established ILS"; not a landing clearance, which is still needed (the pilot asks again at 3 NM and goes around at 1 NM without it) |
 | `CTL` | F6 | Cleared to land |
 | `GA` | — | Go around |
 | `HO` | F7 | Hand off (departure → Departure, go-around → Approach) |

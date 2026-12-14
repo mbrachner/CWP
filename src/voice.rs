@@ -50,6 +50,7 @@ const PHRASES: &[&str] = &[
     "taxi to stand",
     "hold position",
     "continue taxi",
+    "continue approach",
     "line up and wait",
     "cleared for take-off",
     "cleared to land",
@@ -155,7 +156,7 @@ pub fn context(sim: &Sim, selected: Option<u32>) -> SttContext {
          Write the callsign and the instruction exactly as spoken. Write numbers as digits, \
          spelling-alphabet letters as the words (Alpha, Bravo, ...), and runways like \"runway 0 1 left\". \
          Typical instructions: ATC clearance with destination, SID and squawk; push back approved; \
-         taxi to holding point (designator) via taxiways; hold position; continue taxi; line up and wait; \
+         taxi to holding point (designator) via taxiways; hold position; continue taxi; continue approach; line up and wait; \
          cleared for take-off; cleared to land; go around; contact Departure or Approach.\n",
         ap.name, ap.icao
     );
@@ -519,6 +520,9 @@ pub fn to_command(sim: &Sim, text: &str, selected: Option<u32>) -> Result<String
         } else if starts_with_words(t, "hold position") {
             push("HOLD".into(), &mut cmds);
             i += 2;
+        } else if starts_with_words(t, "continue approach") {
+            push("CTN".into(), &mut cmds);
+            i += 2;
         } else if starts_with_words(t, "continue taxi") || starts_with_words(t, "continue taxiing") {
             push("CONT".into(), &mut cmds);
             i += 2;
@@ -862,6 +866,7 @@ mod tests {
             ("Scandinavian 1234 taxi to stand 12 via Kilo", "SAS1234 TAXI 12 VIA K"),
             ("Lufthansa 452 hold position", "DLH452 HOLD"),
             ("Lufthansa 452, continue taxi.", "DLH452 CONT"),
+            ("Lufthansa 452, continue approach runway 17.", "DLH452 CTN"),
             ("Lufthansa 452, contact Departure 120.455, goodbye.", "DLH452 HO"),
             ("Delta Lima Hotel 452 line up and wait", "DLH452 LU"),
             ("Speedbird 45K line up and wait, cleared for take-off", "BAW45K LU CTO"),

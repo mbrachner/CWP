@@ -314,6 +314,7 @@ impl CwpApp {
             (Key::F7, "HO"),
             (Key::F8, "HOLD"),
             (Key::F9, "CONT"),
+            (Key::F10, "CTN"),
         ];
         for (k, c) in keys {
             if ui.input(|i| i.key_pressed(k)) && self.selected.is_some() {

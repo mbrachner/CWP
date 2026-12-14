@@ -133,6 +133,8 @@ pub struct Aircraft {
     pub reverse: bool,
     pub holding: bool,
     pub cleared_land: bool,
+    /// Told to continue the approach: the call-in is answered, but not cleared to land.
+    pub continuing: bool,
     pub cleared_takeoff: bool,
     pub blocked: bool,
     pub request: Option<Request>,
@@ -196,6 +198,7 @@ pub enum Action {
     Continue,
     LineUp,
     Takeoff,
+    ContinueApproach,
     Land,
     GoAround,
     Handoff,
@@ -211,6 +214,7 @@ impl Action {
             Action::Continue => "CONT",
             Action::LineUp => "LU",
             Action::Takeoff => "CTO",
+            Action::ContinueApproach => "CTN",
             Action::Land => "CTL",
             Action::GoAround => "GA",
             Action::Handoff => "HO",
@@ -225,6 +229,7 @@ impl Action {
             Action::Continue => "Continue taxi",
             Action::LineUp => "Line up & wait",
             Action::Takeoff => "Cleared take-off",
+            Action::ContinueApproach => "Continue approach (not a landing clearance)",
             Action::Land => "Cleared to land",
             Action::GoAround => "Go around",
             Action::Handoff => "Hand off",
@@ -734,6 +739,7 @@ impl Sim {
             reverse: false,
             holding: false,
             cleared_land: false,
+            continuing: false,
             cleared_takeoff: false,
             blocked: false,
             request: None,
@@ -814,6 +820,7 @@ impl Sim {
             Phase::HoldingShort => vec![LineUp, Takeoff],
             Phase::LiningUp | Phase::LinedUp if !ac.cleared_takeoff => vec![Takeoff],
             Phase::Airborne => vec![Handoff],
+            Phase::Approach if !ac.cleared_land && !ac.continuing => vec![ContinueApproach, Land, GoAround],
             Phase::Approach if !ac.cleared_land => vec![Land, GoAround],
             Phase::Approach => vec![GoAround],
             Phase::GoAround => vec![Handoff],
@@ -1056,6 +1063,24 @@ impl Sim {
         Ok(())
     }
 
+    /// "Continue approach": answers the call-in; the landing clearance is still to come.
+    pub fn continue_approach(&mut self, id: u32) -> Result<(), String> {
+        let i = self.idx(id)?;
+        if self.aircraft[i].phase != Phase::Approach {
+            return Err(self.unable(i, "continue the approach"));
+        }
+        if self.aircraft[i].cleared_land {
+            return Err(format!("{}: already cleared to land", self.aircraft[i].callsign));
+        }
+        let a = &mut self.aircraft[i];
+        a.continuing = true;
+        a.request = None;
+        let (cs, rwy) = (a.callsign.clone(), a.runway.clone());
+        self.atc(format!("{cs}, continue approach runway {rwy}."));
+        self.pilot(&cs, format!("Continue approach runway {rwy}, {cs}."));
+        Ok(())
+    }
+
     pub fn land(&mut self, id: u32) -> Result<(), String> {
         let i = self.idx(id)?;
         if self.aircraft[i].phase != Phase::Approach {
@@ -1204,6 +1229,7 @@ impl Sim {
         a.squawk = None;
         a.runway = rwy;
         a.cleared_land = false;
+        a.continuing = false;
         a.cleared_takeoff = false;
         a.route.clear();
         a.trail.clear();
