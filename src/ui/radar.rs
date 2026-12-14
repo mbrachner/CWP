@@ -13,6 +13,8 @@ const STAND: Color32 = Color32::from_rgb(110, 116, 124);
 const HOLD: Color32 = Color32::from_rgb(230, 60, 60);
 pub const DEP: Color32 = Color32::from_rgb(120, 190, 255);
 pub const ARR: Color32 = Color32::from_rgb(255, 205, 110);
+/// Traffic without a flight plan.
+pub const UNKNOWN: Color32 = Color32::from_gray(170);
 const LABEL_BG: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 150);
 
 pub struct RadarView {
@@ -288,7 +290,10 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
     let mut placed: Vec<Rect> = Vec::new();
     for a in order {
         let r = draw_aircraft(&painter, view, rect, a, *selected == Some(a.id), sim.time, &mut placed);
-        hit.push((a.id, r));
+        // Unknown traffic has nothing to select: no flight plan, no instructions.
+        if !a.unknown {
+            hit.push((a.id, r));
+        }
     }
 
     // Alerts.
@@ -370,6 +375,7 @@ fn draw_aircraft(
     placed: &mut Vec<Rect>,
 ) -> Rect {
     let base = match a.kind {
+        _ if a.unknown => UNKNOWN,
         Kind::Departure => DEP,
         Kind::Arrival => ARR,
     };
@@ -411,6 +417,11 @@ fn draw_aircraft(
         r
     };
 
+    if a.unknown {
+        // A target without a label: no flight plan to correlate with.
+        placed.push(target_rect);
+        return target_rect;
+    }
     let flag = if a.request.is_some() && (time * 2.0) as i64 % 2 == 0 { " !" } else { "" };
     let text = if parked(a) && !sel {
         if view.scale < 0.12 {

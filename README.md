@@ -268,6 +268,10 @@ Scenarios are JSON files in `assets/scenarios` and are listed in `Scenario::BUIL
 }
 ```
 
+A flight with `"land_on": "Y"` (and neither `to` nor `from`) is unknown traffic: it has no flight plan, no strip
+and no label, never calls, takes no instructions, lands on that taxiway without clearance (3° descent onto the
+longest straight stretch on its way to the stand) and taxis to its stand by itself. Its type can be `SLEI`.
+
 `at` is seconds after the start. A departure (`to`) appears at its stand and asks for clearance `call` seconds
 later; an arrival (`from`) appears on final `final_nm` out and parks at its stand. If the stand is taken, another
 free one is used; an arrival too close behind another comes 20 s later. A test works every scenario to the end with

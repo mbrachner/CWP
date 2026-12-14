@@ -495,6 +495,33 @@ impl Airport {
         )
     }
 
+    /// Where traffic landing on taxiway `twy` touches down to reach `stand`: the taxi route from
+    /// the touchdown node to the stand whose first part runs straight (within 10°) along `twy`
+    /// for the longest distance, and that distance.
+    pub fn taxiway_landing(&self, twy: &str, stand: NodeId) -> Option<(Vec<NodeId>, f32)> {
+        let mut starts: Vec<NodeId> = self.edges.iter().filter(|e| e.taxiway == twy).flat_map(|e| [e.a, e.b]).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        starts
+            .into_iter()
+            .filter_map(|t| {
+                let r = self.route(t, stand, &[])?;
+                let mut len = 0.0;
+                let mut first = None;
+                for w in r.windows(2) {
+                    let e = self.edge_between(w[0], w[1])?;
+                    let hdg = (self.nodes[w[1]].pos - self.nodes[w[0]].pos).heading();
+                    let h0 = *first.get_or_insert(hdg);
+                    if e.taxiway != twy || crate::geo::angle_diff(hdg, h0).abs() > 10.0 {
+                        break;
+                    }
+                    len += e.len;
+                }
+                Some((r, len))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     /// Dijkstra from `from` to the nearest node satisfying `is_target`, entering only `passable`
     /// nodes and using only `edge_ok` edges, up to `max_len` metres.
     fn search(

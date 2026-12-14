@@ -54,6 +54,11 @@ pub struct Flight {
     /// Arrivals: distance from the threshold when it appears, in NM (default 10).
     #[serde(default)]
     pub final_nm: Option<f32>,
+    /// Unknown traffic: lands on this taxiway without a word and taxis to `stand` on its own.
+    /// It has no flight plan (no "to" or "from"), no strip and no label, and takes no
+    /// instructions.
+    #[serde(default)]
+    pub land_on: Option<String>,
 }
 
 impl Flight {
@@ -73,8 +78,12 @@ impl Scenario {
     pub fn from_json(json: &str) -> Result<Self, String> {
         let mut s: Scenario = serde_json::from_str(json).map_err(|e| e.to_string())?;
         for f in &s.flights {
-            if f.to.is_some() == f.from.is_some() {
-                return Err(format!("{}: give either \"to\" (departure) or \"from\" (arrival)", f.callsign));
+            let plans = f.to.is_some() as u8 + f.from.is_some() as u8 + f.land_on.is_some() as u8;
+            if plans != 1 {
+                return Err(format!(
+                    "{}: give one of \"to\" (departure), \"from\" (arrival) or \"land_on\" (unknown traffic)",
+                    f.callsign
+                ));
             }
             if crate::sim::aircraft_type(&f.actype).is_none() {
                 return Err(format!("{}: unknown aircraft type {}", f.callsign, f.actype));

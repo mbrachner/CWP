@@ -39,6 +39,10 @@ pub enum Phase {
     TaxiIn,
     Parked,
     GoAround,
+    /// Unannounced traffic descending onto a taxiway (see `Flight::land_on`).
+    Unannounced,
+    /// Unannounced traffic rolling out and taxiing to a stand on its own.
+    UnannouncedTaxi,
 }
 
 impl Phase {
@@ -61,11 +65,12 @@ impl Phase {
             Phase::TaxiIn => "TAXI IN",
             Phase::Parked => "PARKED",
             Phase::GoAround => "GO AROUND",
+            Phase::Unannounced | Phase::UnannouncedTaxi => "UNKNOWN",
         }
     }
 
     pub fn on_ground(self) -> bool {
-        !matches!(self, Phase::Airborne | Phase::Approach | Phase::GoAround)
+        !matches!(self, Phase::Airborne | Phase::Approach | Phase::GoAround | Phase::Unannounced)
     }
 }
 
@@ -96,7 +101,10 @@ impl Request {
 #[derive(Clone, Debug)]
 pub struct Aircraft {
     pub id: u32,
+    /// Radio callsign. Unknown traffic has one in the scenario file, but it is never shown.
     pub callsign: String,
+    /// Unknown traffic: no flight plan, no strip, no label, no radio, takes no instructions.
+    pub unknown: bool,
     pub actype: String,
     pub wake: char,
     /// Wingspan, metres.
@@ -141,6 +149,10 @@ pub struct Aircraft {
 impl Aircraft {
     pub fn on_ground(&self) -> bool {
         self.phase.on_ground()
+    }
+    /// Callsign as the controller sees it: unknown traffic has none.
+    pub fn shown_name(&self) -> &str {
+        if self.unknown { "UNKNOWN" } else { &self.callsign }
     }
     fn set_phase(&mut self, p: Phase) {
         self.phase = p;
@@ -260,6 +272,8 @@ const TYPES: &[(&str, char, f32)] = &[
     ("DH8D", 'M', 28.4),
     ("E295", 'M', 35.1),
     ("A332", 'H', 60.3),
+    // Not an aircraft: Santa's sleigh with reindeer, for the Bergen evening scenario.
+    ("SLEI", 'L', 4.0),
 ];
 /// Type designator, wake category and wingspan of a type the simulator knows.
 pub fn aircraft_type(name: &str) -> Option<(&'static str, char, f32)> {
@@ -412,6 +426,9 @@ impl Sim {
             Some(st) if self.stand_free(st) && self.stand_fits(st, t.2) => st,
             _ => self.free_stand(t.2).ok_or("no free stand")?,
         };
+        if let Some(twy) = &f.land_on {
+            return self.spawn_unannounced(f, t, stand, twy);
+        }
         let id = if let Some(to) = &f.to {
             let ap = &self.airport;
             let (pos, heading, alt) = (ap.nodes[stand].pos, ap.stand_heading(stand), ap.elevation_ft);
@@ -433,6 +450,34 @@ impl Sim {
         Ok(())
     }
 
+    /// Unknown traffic that lands on taxiway `twy` without a word and taxis to `stand` on its
+    /// own: it touches down on the longest straight stretch of that taxiway on its way to the
+    /// stand, after a 3° descent from 3 NM.
+    fn spawn_unannounced(
+        &mut self,
+        f: &crate::scenario::Flight,
+        t: (&'static str, char, f32),
+        stand: NodeId,
+        twy: &str,
+    ) -> Result<(), String> {
+        let (route, _) =
+            self.airport.taxiway_landing(twy, stand).ok_or_else(|| format!("no straight stretch of {twy}"))?;
+        let ap = &self.airport;
+        let (td, next) = (ap.nodes[route[0]].pos, ap.nodes[route[1]].pos);
+        let dir = (next - td).norm();
+        let dist = 3.0 * NM;
+        let alt = ap.elevation_ft + dist * GLIDE_TAN / FT;
+        let mut ac = self.blank(t, Kind::Arrival, stand, td - dir * dist, dir.heading(), alt, Phase::Unannounced);
+        ac.callsign = f.callsign.clone();
+        ac.unknown = true;
+        ac.adep = String::new();
+        ac.ades = String::new();
+        ac.gs = 110.0 * KT;
+        ac.route = route;
+        self.aircraft.push(ac);
+        Ok(())
+    }
+
     pub fn tower_name(&self) -> String {
         format!("{} Tower", self.airport.radio_name)
     }
@@ -451,7 +496,7 @@ impl Sim {
     }
 
     pub fn find_callsign(&self, cs: &str) -> Option<u32> {
-        self.aircraft.iter().find(|a| a.callsign.eq_ignore_ascii_case(cs)).map(|a| a.id)
+        self.aircraft.iter().find(|a| !a.unknown && a.callsign.eq_ignore_ascii_case(cs)).map(|a| a.id)
     }
 
     fn say(&mut self, who: Who, text: String) {
@@ -635,6 +680,7 @@ impl Sim {
             late: false,
             trail: VecDeque::new(),
             trail_t: 0.0,
+            unknown: false,
         }
     }
 
@@ -693,6 +739,9 @@ impl Sim {
 
     pub fn actions(&self, ac: &Aircraft) -> Vec<Action> {
         use Action::*;
+        if ac.unknown {
+            return vec![];
+        }
         match ac.phase {
             Phase::AtStand => vec![Clearance],
             Phase::Cleared => vec![Push],
@@ -1107,7 +1156,7 @@ impl Sim {
             let on_rwy: Vec<&Aircraft> =
                 self.aircraft.iter().filter(|a| a.on_ground() && ap.runway_at(a.pos, 5.0) == Some(r)).collect();
             if on_rwy.len() >= 2 && on_rwy.iter().any(|a| a.gs > 20.0 * KT) {
-                let names: Vec<&str> = on_rwy.iter().map(|a| a.callsign.as_str()).collect();
+                let names: Vec<&str> = on_rwy.iter().map(|a| a.shown_name()).collect();
                 alerts.push(format!("RUNWAY INCURSION: {}", names.join(" / ")));
             }
             for a in &self.aircraft {
@@ -1128,7 +1177,7 @@ impl Sim {
             for b in &ground[k + 1..] {
                 let parked = |x: &Aircraft| matches!(x.phase, Phase::AtStand | Phase::Cleared | Phase::Parked);
                 if a.pos.dist(b.pos) < 35.0 && !(parked(a) && parked(b)) {
-                    alerts.push(format!("PROXIMITY: {} / {}", a.callsign, b.callsign));
+                    alerts.push(format!("PROXIMITY: {} / {}", a.shown_name(), b.shown_name()));
                 }
             }
         }
@@ -1388,6 +1437,29 @@ fn tick(a: &mut Aircraft, ap: &Airport, snap: &[Snap], dt: f32, tower: &str, evs
                 a.route = path;
                 a.exit_via = ap.nodes[h].name.clone();
                 a.set_phase(Phase::Vacating);
+            }
+        }
+        Phase::Unannounced => {
+            // Straight down the 3° path to the touchdown node (route[0]), then roll out.
+            let Some(&td) = a.route.first() else { return };
+            let to = ap.nodes[td].pos - a.pos;
+            let step = a.gs * dt;
+            if to.len() <= step {
+                a.pos = ap.nodes[td].pos;
+                a.alt = elev;
+                a.node = Some(a.route.remove(0));
+                a.set_phase(Phase::UnannouncedTaxi);
+            } else {
+                a.pos += to.norm() * step;
+                a.alt = elev + (to.len() - step) * GLIDE_TAN / FT;
+            }
+        }
+        Phase::UnannouncedTaxi => {
+            a.blocked = blocked_by_traffic(a, snap);
+            if follow(a, ap, dt, TAXI_SPEED) {
+                // On stand: no turnaround, no "on stand" call, not counted.
+                a.set_phase(Phase::Parked);
+                a.timer = f32::INFINITY;
             }
         }
         Phase::Parked => {
@@ -1669,17 +1741,55 @@ mod scenario_tests {
                     f.actype,
                     f.stand
                 );
-                let other = f.to.as_ref().or(f.from.as_ref()).unwrap();
-                assert!(
-                    ap.traffic.destinations.contains(other),
-                    "{name}: {other} is not in the airport's destinations"
-                );
+                if let Some(other) = f.to.as_ref().or(f.from.as_ref()) {
+                    assert!(
+                        ap.traffic.destinations.contains(other),
+                        "{name}: {other} is not in the airport's destinations"
+                    );
+                }
+                if let Some(twy) = &f.land_on {
+                    let (_, len) = ap.taxiway_landing(twy, st).unwrap();
+                    assert!(len > 500.0, "{name}: {} has only {len:.0} m of straight {twy}", f.callsign);
+                }
             }
         }
         assert_eq!(Scenario::for_airport("ENBR").len(), 3);
     }
 
     /// A simple controller that answers every request works each scenario to the end.
+    /// Santa lands on taxiway Y on the Quiet evening: down the 3° path, no clearance, no radio,
+    /// rolls out along Y and taxis to stand 28 by himself.
+    #[test]
+    fn santa_lands_on_taxiway_y() {
+        let sc = Scenario::from_json(Scenario::BUILTIN[0].1).unwrap();
+        let mut s = Sim::from_scenario(airport_for("ENBR"), &sc).unwrap();
+        s.run_for(781.0);
+        let santa = s.aircraft.iter().find(|a| a.unknown).map(|a| a.id).expect("santa is on the way");
+        let a = s.get(santa).unwrap();
+        assert_eq!((a.phase, a.actype.as_str()), (Phase::Unannounced, "SLEI"));
+        assert!(s.actions(a).is_empty());
+        let mut touched = false;
+        for _ in 0..900 {
+            s.run_for(1.0);
+            let a = s.get(santa).unwrap();
+            if !touched && a.phase == Phase::UnannouncedTaxi {
+                touched = true;
+                let n = a.node.unwrap();
+                assert!(
+                    s.airport.edges.iter().any(|e| e.taxiway == "Y" && (e.a == n || e.b == n)),
+                    "touchdown is not on Y"
+                );
+                assert!(s.airport.runway_at(a.pos, 5.0).is_none());
+            }
+            if a.phase == Phase::Parked {
+                break;
+            }
+        }
+        let a = s.get(santa).unwrap();
+        assert!(touched);
+        assert_eq!((a.phase, s.airport.nodes[a.node.unwrap()].name.as_str()), (Phase::Parked, "28"));
+    }
+
     #[test]
     fn scenarios_can_be_worked_to_the_end() {
         for (name, json) in Scenario::BUILTIN {
@@ -1713,8 +1823,16 @@ mod scenario_tests {
                 assert!(t < 3600.0, "{name}: not complete after an hour");
             }
             let n_dep = sc.flights.iter().filter(|f| f.is_departure()).count() as u32;
-            assert_eq!(s.stats.departures, n_dep, "{name}");
-            assert_eq!(s.stats.arrivals as usize, sc.flights.len() - n_dep as usize, "{name}");
+            let n_arr = sc.flights.iter().filter(|f| f.from.is_some()).count() as u32;
+            assert_eq!((s.stats.departures, s.stats.arrivals), (n_dep, n_arr), "{name}");
+            // Unknown traffic ends up on its stand, without a strip or a word on the radio.
+            for f in sc.flights.iter().filter(|f| f.land_on.is_some()) {
+                let a = s.aircraft.iter().find(|a| a.callsign == f.callsign).expect("unknown traffic is still there");
+                assert!(a.unknown && a.phase == Phase::Parked);
+                assert_eq!(s.airport.nodes[a.node.unwrap()].name, f.stand, "{name}");
+                assert!(s.find_callsign(&f.callsign).is_none());
+                assert!(!s.log.iter().any(|l| l.text.contains(&f.callsign)), "{name}: {} was mentioned", f.callsign);
+            }
             assert_eq!((s.stats.go_arounds, s.stats.late_handoffs), (0, 0), "{name}");
         }
     }

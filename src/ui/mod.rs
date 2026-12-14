@@ -529,7 +529,8 @@ impl CwpApp {
         let mut commands: Vec<String> = Vec::new();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (title, phases) in BAYS {
-                let list: Vec<&Aircraft> = self.sim.aircraft.iter().filter(|a| phases.contains(&a.phase)).collect();
+                let list: Vec<&Aircraft> =
+                    self.sim.aircraft.iter().filter(|a| !a.unknown && phases.contains(&a.phase)).collect();
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(*title).strong().color(Color32::from_gray(170)));
                     ui.label(RichText::new(format!("{}", list.len())).weak());
