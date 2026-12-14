@@ -1299,7 +1299,17 @@ impl Sim {
 }
 
 /// Follow `route` along the taxi graph. Returns true when the route is complete.
+/// How far before a runway holding point (its stop bar) a departure stops: its centre, so that
+/// the nose (about 20 m ahead) stays clear of the bar.
+const HOLD_SHORT_M: f32 = 30.0;
+
 fn follow(a: &mut Aircraft, ap: &Airport, dt: f32, vmax: f32) -> bool {
+    follow_short(a, ap, dt, vmax, 0.0)
+}
+
+/// Like `follow`, but stops `short` metres before the last node (at most the length of the last
+/// leg) and counts as arrived there: `a.node` becomes the last node.
+fn follow_short(a: &mut Aircraft, ap: &Airport, dt: f32, vmax: f32, short: f32) -> bool {
     if a.route.is_empty() {
         a.gs = 0.0;
         return true;
@@ -1310,6 +1320,19 @@ fn follow(a: &mut Aircraft, ap: &Airport, dt: f32, vmax: f32) -> bool {
         rem += prev.dist(ap.nodes[n].pos);
         prev = ap.nodes[n].pos;
     }
+    let last = *a.route.last().unwrap();
+    let leg = match a.route.len() {
+        1 => a.node.map_or(rem, |n| ap.nodes[n].pos.dist(ap.nodes[last].pos)),
+        k => ap.nodes[a.route[k - 2]].pos.dist(ap.nodes[last].pos),
+    };
+    let short = short.min(leg - 1.0).max(0.0);
+    if short > 0.0 && rem <= short + 0.05 {
+        a.route.clear();
+        a.node = Some(last);
+        a.gs = 0.0;
+        return true;
+    }
+    let rem = rem - short;
     let mut target = vmax.min((2.0 * 1.2 * rem).sqrt() + 0.3);
     if a.route.len() >= 2 && !a.reverse {
         let p0 = ap.nodes[a.route[0]].pos;
@@ -1328,6 +1351,12 @@ fn follow(a: &mut Aircraft, ap: &Airport, dt: f32, vmax: f32) -> bool {
         let tp = ap.nodes[a.route[0]].pos;
         let seg = tp - a.pos;
         let l = seg.len();
+        if a.route.len() == 1 && short > 0.0 && l - short <= d {
+            a.pos += seg.norm() * (l - short).max(0.0);
+            a.route.clear();
+            a.node = Some(last);
+            break;
+        }
         if l <= d {
             a.pos = tp;
             d -= l;
@@ -1427,7 +1456,9 @@ fn tick(a: &mut Aircraft, ap: &Airport, snap: &[Snap], dt: f32, tower: &str, evs
         Phase::Taxiing | Phase::TaxiIn | Phase::Vacating => {
             a.blocked = a.phase != Phase::Vacating && blocked_by_traffic(a, snap);
             let vmax = if a.phase == Phase::Vacating { 10.0 } else { TAXI_SPEED };
-            if follow(a, ap, dt, vmax) {
+            let to_hold =
+                a.phase == Phase::Taxiing && a.route.last().is_some_and(|&n| ap.nodes[n].kind == NodeKind::Holding);
+            if follow_short(a, ap, dt, vmax, if to_hold { HOLD_SHORT_M } else { 0.0 }) {
                 let at = a.node.map(|n| ap.nodes[n].kind);
                 match a.phase {
                     Phase::Taxiing if at == Some(NodeKind::Holding) => {
@@ -1617,6 +1648,29 @@ mod tests {
         s.handoff(id).unwrap();
         assert!(s.get(id).is_none());
         assert_eq!(s.stats.departures, 1);
+    }
+
+    /// A departure stops before the stop bar, on the taxiway side, not on it, at every airport.
+    #[test]
+    fn stops_before_the_stop_bar() {
+        for icao in ["ENBR", "ENTC", "ENGM"] {
+            let mut s = Sim::new(super::scenario_tests::airport_for(icao), 5);
+            s.auto_traffic = false;
+            let id = s.spawn_departure(Some(1.0)).unwrap();
+            s.clearance(id).unwrap();
+            s.pushback(id).unwrap();
+            run_until(&mut s, id, Phase::ReadyTaxi, 300.0);
+            s.taxi(id, None, &[]).unwrap();
+            run_until(&mut s, id, Phase::HoldingShort, 1500.0);
+            let a = s.get(id).unwrap();
+            let h = a.node.unwrap();
+            let d = s.airport.holding_dir(h).unwrap();
+            let behind = (s.airport.nodes[h].pos - a.pos).dot(d);
+            assert!(behind > 20.0 && behind < 31.0, "{icao}: {behind:.1} m before the bar");
+            // and it still lines up and takes off from there
+            s.takeoff(id).unwrap();
+            run_until(&mut s, id, Phase::Airborne, 300.0);
+        }
     }
 
     #[test]
@@ -1812,7 +1866,7 @@ mod scenario_tests {
     use super::*;
     use crate::scenario::Scenario;
 
-    fn airport_for(icao: &str) -> Airport {
+    pub(super) fn airport_for(icao: &str) -> Airport {
         let (_, json) = Airport::BUILTIN
             .iter()
             .find(|(_, j)| Airport::from_json(j).unwrap().icao == icao)
