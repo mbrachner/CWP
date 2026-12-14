@@ -1,5 +1,6 @@
 //! The controller working position window.
 
+mod alarm;
 #[cfg(not(target_arch = "wasm32"))]
 mod mic;
 #[cfg(target_arch = "wasm32")]
@@ -31,6 +32,9 @@ pub struct CwpApp {
     airport_choice: Option<usize>,
     /// Index into `Scenario::BUILTIN` of the fixed scenario being flown, or None for random traffic.
     scenario_choice: Option<usize>,
+    /// Alerts whose audible warning the controller silenced (by `Alert::key`).
+    silenced: std::collections::HashSet<String>,
+    alarm: alarm::AlarmSound,
     /// Last speech-to-text result (message, is error).
     voice_status: Option<(String, bool)>,
     ptt: Ptt,
@@ -96,6 +100,8 @@ impl CwpApp {
             view: RadarView::default(),
             airport_choice: None,
             scenario_choice: None,
+            silenced: Default::default(),
+            alarm: Default::default(),
             voice_status: None,
             ptt,
             pilots,
@@ -651,7 +657,17 @@ impl eframe::App for CwpApp {
         egui::Panel::right("strips").resizable(true).default_size(430.0).min_size(320.0).show(ui, |ui| self.strips(ui));
         let mut menu_cmd = None;
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            menu_cmd = radar::show(ui, &self.sim, &mut self.view, &mut self.selected);
+            menu_cmd = radar::show(ui, &self.sim, &mut self.view, &mut self.selected, &mut self.silenced);
+            // Audible warning while an ALARM is up that has not been silenced.
+            let keys: Vec<String> = self.sim.alerts.iter().map(|a| a.key()).collect();
+            self.silenced.retain(|k| keys.contains(k));
+            let alarm = !self.sim.paused
+                && self
+                    .sim
+                    .alerts
+                    .iter()
+                    .any(|a| a.stage == cwp::sim::Stage::Alarm && !self.silenced.contains(&a.key()));
+            self.alarm.update(alarm, ui.input(|i| i.time));
         });
         if let Some(c) = menu_cmd {
             self.run_clicked(&c);

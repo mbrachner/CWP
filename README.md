@@ -65,7 +65,7 @@ and text over 400 characters. `node relay/test.mjs` tests it.
 | Area | What it shows |
 |------|---------------|
 | **Top bar** | ICAO and airport chooser, UTC sim clock, wind, ATIS, departure and arrival runways (click to change), pause and sim speed (1–8x), manual traffic spawn, view presets (Ground / Tower / Approach), map rotation (⟲ / ⟳ in 15° steps, N↑ north up, RWY↔ the airport's default), session stats |
-| **Radar** (centre) | Runways, taxiways with signs, stop bars, stands, extended centreline with 1 NM ticks. Ground targets as aircraft symbols, airborne targets with altitude/speed label, history dots and 30 s speed vector. The selected aircraft's taxi route is drawn dashed. Alerts (runway incursion, occupied runway on short final, ground proximity, go-arounds, late hand-offs) flash top-left. Drag to pan, scroll to zoom, click to select, right-click for an instruction menu. The map can be turned; a north arrow sits above the scale bar. Gardermoen, Bergen and Tromsø open with their runways horizontal, south on the left and north on the right. |
+| **Radar** (centre) | Runways, taxiways with signs, stop bars, stands, extended centreline with 1 NM ticks. Ground targets as aircraft symbols, airborne targets with altitude/speed label, history dots and 30 s speed vector. The selected aircraft's taxi route is drawn dashed. Alerts follow the EUROCONTROL SMAS specification (Surface Movement Awareness System, figure 12): an **ALERT WINDOW** at the top lists each alert with location, identification on the alert colour, alert text and a speaker button; the label of the aircraft concerned shows the alert text above its identification, which sits on a red (ALARM) or yellow (INFORMATION) box, and the target is ringed. ALARMs (RUNWAY INCURSION, RWY OCCUPIED, PROXIMITY, NON COOP) sound a two-tone chime until you click the speaker button. Go-arounds and late hand-offs flash top-left. Drag to pan, scroll to zoom, click to select, right-click for an instruction menu. The map can be turned; a north arrow sits above the scale bar. Gardermoen, Bergen and Tromsø open with their runways horizontal, south on the left and north on the right. |
 | **Strip bays** (right) | One strip per flight, sorted into Arrivals, Airborne, Runway, Holding point, Taxi, Push/Start, Clearance and Parked. Departures are blue, arrivals amber. Pending pilot requests are highlighted, and buttons offer the instructions that are valid now. |
 | **Log + command line** (bottom) | Radio log with controller phraseology and pilot readbacks; command line with error feedback. |
 
@@ -270,7 +270,10 @@ Scenarios are JSON files in `assets/scenarios` and are listed in `Scenario::BUIL
 
 A flight with `"land_on": "Y"` (and neither `to` nor `from`) is unknown traffic: it has no flight plan, no strip
 and no label, never calls, takes no instructions, lands on that taxiway without clearance (3° descent onto the
-longest straight stretch on its way to the stand) and taxis to its stand by itself. Its type can be `SLEI`, which the radar draws as a sleigh with two reindeer.
+longest straight stretch on its way to the stand) and taxis to its stand by itself. It raises a NON COOP alert:
+ALARM while it flies or moves, INFORMATION once it stands on the stand, labelled "UNKNOWN". (The SMAS specification
+itself cannot detect non-cooperative mobiles and defines no such alert; it asks for a list of them "through means
+of an additional table, mobile list or labels on the HMI", which this alert provides.) Its type can be `SLEI`, which the radar draws as a sleigh with two reindeer.
 
 `at` is seconds after the start. A departure (`to`) appears at its stand and asks for clearance `call` seconds
 later; an arrival (`from`) appears on final `final_nm` out and parks at its stand. If the stand is taken, another

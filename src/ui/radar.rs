@@ -2,8 +2,9 @@
 
 use cwp::airport::NodeKind;
 use cwp::geo::{KT, NM, P};
-use cwp::sim::{Aircraft, Kind, Phase, Sim};
+use cwp::sim::{Aircraft, Alert, Kind, Phase, Sim, Stage};
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
+use std::collections::HashSet;
 
 pub const BG: Color32 = Color32::from_rgb(24, 30, 34);
 const TWY: Color32 = Color32::from_rgb(58, 64, 70);
@@ -100,7 +101,13 @@ fn sign(painter: &egui::Painter, pos: Pos2, text: &str) {
 }
 
 /// Draw the radar and handle mouse interaction. Returns a command chosen from the context menu.
-pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut Option<u32>) -> Option<String> {
+pub fn show(
+    ui: &mut egui::Ui,
+    sim: &Sim,
+    view: &mut RadarView,
+    selected: &mut Option<u32>,
+    silenced: &mut HashSet<String>,
+) -> Option<String> {
     let rect = ui.max_rect();
     let response = ui.allocate_rect(rect, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
@@ -289,20 +296,35 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
     let mut hit: Vec<(u32, Rect)> = Vec::new();
     let mut placed: Vec<Rect> = Vec::new();
     for a in order {
-        let r = draw_aircraft(&painter, view, rect, a, *selected == Some(a.id), sim.time, &mut placed);
+        let r =
+            draw_aircraft(&painter, view, rect, a, *selected == Some(a.id), sim.time, &mut placed, sim.alert_for(a.id));
         // Unknown traffic has nothing to select: no flight plan, no instructions.
         if !a.unknown {
             hit.push((a.id, r));
         }
     }
 
-    // Alerts.
+    // Notices (late hand-offs, ...).
     let mut y = rect.top() + 8.0;
     let blink = (sim.time * 2.0) as i64 % 2 == 0;
-    for a in &sim.alerts {
+    for n in &sim.notices {
         let col = if blink { Color32::from_rgb(255, 70, 70) } else { Color32::from_rgb(200, 40, 40) };
-        let r = label(&painter, pos2(rect.left() + 10.0, y), a.clone(), col, 15.0);
+        let r = label(&painter, pos2(rect.left() + 10.0, y), n.clone(), col, 15.0);
         y = r.bottom() + 6.0;
+    }
+
+    // Alert window (as in the EUROCONTROL SMAS specification, figure 12): one row per alert
+    // with location, identification on the alert colour, alert text and the audible-warning
+    // button (ALARM only) that silences it.
+    let speakers = alert_window(&painter, rect, &sim.alerts, silenced);
+    if response.clicked()
+        && let Some(pos) = response.interact_pointer_pos()
+        && let Some((key, _)) = speakers.iter().find(|(_, r)| r.contains(pos))
+    {
+        if !silenced.remove(key) {
+            silenced.insert(key.clone());
+        }
+        return None;
     }
 
     // Scale bar.
@@ -420,6 +442,7 @@ fn draw_aircraft(
     sel: bool,
     time: f64,
     placed: &mut Vec<Rect>,
+    alert: Option<&Alert>,
 ) -> Rect {
     let base = match a.kind {
         _ if a.unknown => UNKNOWN,
@@ -472,25 +495,42 @@ fn draw_aircraft(
         r
     };
 
-    if a.unknown {
-        // A target without a label: no flight plan to correlate with.
-        placed.push(target_rect);
-        return target_rect;
+    if let Some(al) = alert {
+        // The target is ringed in the alert colour.
+        let r = target_rect.width().max(target_rect.height()) / 2.0 + 5.0;
+        painter.circle_stroke(c, r, Stroke::new(2.0, stage_color(al.stage)));
     }
     let flag = if a.request.is_some() && (time * 2.0) as i64 % 2 == 0 { " !" } else { "" };
-    let text = if parked(a) && !sel {
-        if view.scale < 0.12 {
+    // Lines under the identification; parked traffic only shows its identification.
+    let rest = if a.unknown {
+        // Non-cooperative: no flight plan, nothing to show but the alert.
+        String::new()
+    } else if parked(a) && !sel {
+        if view.scale < 0.12 && alert.is_none() {
             return target_rect;
         }
-        format!("{}{flag}", a.callsign)
+        String::new()
     } else if a.on_ground() {
-        format!("{}{flag}\n{} {}", a.callsign, a.actype, a.phase.label())
+        format!("{} {}", a.actype, a.phase.label())
     } else {
         let alt = (a.alt / 100.0).round() as i32;
-        format!("{}{flag}\nA{alt:03} {:03} {}", a.callsign, (a.gs / KT).round() as i32, a.phase.label())
+        format!("A{alt:03} {:03} {}", (a.gs / KT).round() as i32, a.phase.label())
     };
-    let galley = painter.layout_no_wrap(text.clone(), FontId::monospace(12.0), color);
-    let size = galley.size();
+    let ident = format!("{}{flag}", a.shown_name());
+    let font = FontId::monospace(12.0);
+    // SMAS style (EUROCONTROL SMAS specification, figure 12): the alert text above the label,
+    // the identification on a box in the alert colour (red ALARM, yellow INFORMATION).
+    let head = alert.map(|al| painter.layout_no_wrap(al.text.clone(), font.clone(), stage_color(al.stage)));
+    let ident_color = match alert.map(|al| al.stage) {
+        Some(Stage::Alarm) => Color32::WHITE,
+        Some(Stage::Information) => Color32::BLACK,
+        None => color,
+    };
+    let g_ident = painter.layout_no_wrap(ident, font.clone(), ident_color);
+    let g_rest = (!rest.is_empty()).then(|| painter.layout_no_wrap(rest, font, color));
+    let rows: Vec<Vec2> =
+        [head.as_ref(), Some(&g_ident), g_rest.as_ref()].into_iter().flatten().map(|g| g.size()).collect();
+    let size = vec2(rows.iter().map(|r| r.x).fold(0.0, f32::max), rows.iter().map(|r| r.y + 2.0).sum::<f32>());
     let gap = target_rect.width() / 2.0 + 6.0;
     let candidates = [
         c + vec2(gap, -size.y - 6.0),
@@ -514,11 +554,100 @@ fn draw_aircraft(
     let anchor = pos2(lrect.center().x.clamp(lrect.left(), lrect.right()), lrect.center().y);
     let anchor = if anchor.x > c.x { pos2(lrect.left() - 2.0, anchor.y) } else { pos2(lrect.right() + 2.0, anchor.y) };
     painter.line_segment([c, anchor], Stroke::new(1.0, Color32::from_gray(110)));
-    let lr = label(painter, lpos, text, color, 12.0);
-    if sel {
-        painter.rect_stroke(lr.expand(3.0), 2.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Middle);
+    painter.rect_filled(lrect.expand(2.0), 2.0, LABEL_BG);
+    let mut y = lpos.y;
+    if let Some(g) = head {
+        let h = g.size().y;
+        painter.galley(pos2(lpos.x, y), g, Color32::WHITE);
+        y += h + 2.0;
     }
-    target_rect.union(lr)
+    let ir = Rect::from_min_size(pos2(lpos.x, y), g_ident.size());
+    if let Some(al) = alert {
+        painter.rect_filled(ir.expand2(vec2(2.0, 0.0)), 0.0, stage_color(al.stage));
+    }
+    painter.galley(ir.min, g_ident, Color32::WHITE);
+    y = ir.bottom() + 2.0;
+    if let Some(g) = g_rest {
+        painter.galley(pos2(lpos.x, y), g, Color32::WHITE);
+    }
+    if sel {
+        painter.rect_stroke(lrect.expand(3.0), 2.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Middle);
+    }
+    target_rect.union(lrect)
+}
+
+/// Draw the alert window at the top centre of the radar. Returns the audible-warning buttons
+/// (alert key, rect).
+fn alert_window(
+    painter: &egui::Painter,
+    rect: Rect,
+    alerts: &[Alert],
+    silenced: &HashSet<String>,
+) -> Vec<(String, Rect)> {
+    let font = FontId::monospace(12.0);
+    let (w, row) = (430.0, 18.0);
+    let top = pos2(rect.center().x - w / 2.0, rect.top() + 6.0);
+    let head = Rect::from_min_size(top, vec2(w, row));
+    painter.rect_filled(head, 0.0, Color32::from_rgb(100, 130, 160));
+    painter.text(head.center(), Align2::CENTER_CENTER, "ALERT WINDOW", font.clone(), Color32::BLACK);
+    let body = Rect::from_min_size(head.left_bottom(), vec2(w, row * alerts.len().max(1) as f32));
+    painter.rect_filled(body, 0.0, Color32::from_rgb(70, 74, 80));
+    painter.rect_stroke(head.union(body), 0.0, Stroke::new(1.0, Color32::from_gray(30)), egui::StrokeKind::Outside);
+    let mut buttons = Vec::new();
+    for (i, al) in alerts.iter().enumerate() {
+        let y = body.top() + row * i as f32;
+        let mid = y + row / 2.0;
+        let col = stage_color(al.stage);
+        painter.text(
+            pos2(body.left() + 6.0, mid),
+            Align2::LEFT_CENTER,
+            &al.location,
+            font.clone(),
+            Color32::from_gray(225),
+        );
+        let mut x = body.left() + 96.0;
+        for name in &al.names {
+            let g = painter.layout_no_wrap(name.clone(), font.clone(), Color32::WHITE);
+            let r = Rect::from_min_size(pos2(x, y + 2.0), vec2(g.size().x + 8.0, row - 4.0));
+            painter.rect_filled(r, 0.0, col);
+            let fg = if al.stage == Stage::Alarm { Color32::WHITE } else { Color32::BLACK };
+            painter.text(r.center(), Align2::CENTER_CENTER, name, font.clone(), fg);
+            x = r.right() + 4.0;
+        }
+        painter.text(
+            pos2(body.left() + 270.0, mid),
+            Align2::CENTER_CENTER,
+            &al.text,
+            font.clone(),
+            Color32::from_gray(235),
+        );
+        if al.stage == Stage::Alarm {
+            let key = al.key();
+            let off = silenced.contains(&key);
+            let r = Rect::from_center_size(pos2(body.right() - 16.0, mid), vec2(22.0, row - 4.0));
+            painter.rect_filled(r, 2.0, if off { Color32::from_gray(110) } else { col });
+            painter.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                if off { "🔇" } else { "🔊" },
+                FontId::proportional(12.0),
+                Color32::WHITE,
+            );
+            buttons.push((key, r));
+        }
+    }
+    if alerts.is_empty() {
+        painter.text(body.center(), Align2::CENTER_CENTER, "no alerts", font, Color32::from_gray(150));
+    }
+    buttons
+}
+
+/// Alert colours of the SMAS specification: red ALARM, yellow INFORMATION.
+pub fn stage_color(stage: Stage) -> Color32 {
+    match stage {
+        Stage::Alarm => Color32::from_rgb(230, 30, 30),
+        Stage::Information => Color32::from_rgb(250, 220, 0),
+    }
 }
 
 /// Small compass needle showing where north is on the turned map.

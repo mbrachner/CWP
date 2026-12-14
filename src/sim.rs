@@ -275,6 +275,60 @@ const TYPES: &[(&str, char, f32)] = &[
     // Not an aircraft: Santa's sleigh with reindeer, for the Bergen evening scenario.
     ("SLEI", 'L', 4.0),
 ];
+/// Alert stages of the SMAS specification: INFORMATION (a potentially hazardous situation)
+/// and ALARM (a critical situation that needs immediate action, with an audible warning).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Information,
+    Alarm,
+}
+
+/// One active alert, as listed in the alert window: where, who, what.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alert {
+    pub stage: Stage,
+    /// Where it happens: "RWY 17/35", "TWY Y", "STAND 28", "AIR".
+    pub location: String,
+    /// Aircraft involved (ids), and their identification as shown.
+    pub ids: Vec<u32>,
+    pub names: Vec<String>,
+    /// Alert text, e.g. "RUNWAY INCURSION", "NON COOP".
+    pub text: String,
+}
+
+impl Alert {
+    /// Stable key, e.g. to remember that the controller silenced this alert.
+    pub fn key(&self) -> String {
+        format!("{}|{}|{:?}", self.text, self.location, self.ids)
+    }
+}
+
+/// Where an aircraft is, for the alert window.
+fn where_is(ap: &Airport, a: &Aircraft) -> String {
+    if !a.on_ground() {
+        return "AIR".into();
+    }
+    if let Some(n) = a.node {
+        if ap.nodes[n].kind == NodeKind::Stand {
+            return format!("STAND {}", ap.nodes[n].name);
+        }
+        let twy = a
+            .route
+            .first()
+            .and_then(|&m| ap.edge_between(n, m))
+            .or_else(|| ap.neighbors(n).map(|(_, e)| e).find(|e| !e.taxiway.is_empty()))
+            .map(|e| e.taxiway.clone())
+            .unwrap_or_default();
+        if let Some(r) = ap.runway_at(a.pos, 5.0) {
+            return format!("RWY {}", ap.runways[r].names.join("/"));
+        }
+        if !twy.is_empty() && twy != "RWY" {
+            return format!("TWY {twy}");
+        }
+    }
+    "APRON".into()
+}
+
 /// Type designator, wake category and wingspan of a type the simulator knows.
 pub fn aircraft_type(name: &str) -> Option<(&'static str, char, f32)> {
     TYPES.iter().find(|t| t.0.eq_ignore_ascii_case(name)).copied()
@@ -296,8 +350,10 @@ pub struct Sim {
     pub wind_kt: u32,
     pub atis: char,
     pub log: Vec<LogEntry>,
-    /// Alerts that are currently true (re-evaluated every step).
-    pub alerts: Vec<String>,
+    /// Alerts that are currently true (re-evaluated every step), most severe first.
+    pub alerts: Vec<Alert>,
+    /// Short-lived notices (late hand-offs, ...), shown until they expire.
+    pub notices: Vec<String>,
     flashes: Vec<(String, f64)>,
     pub stats: Stats,
     pub paused: bool,
@@ -337,6 +393,7 @@ impl Sim {
             atis,
             log: Vec::new(),
             alerts: Vec::new(),
+            notices: Vec::new(),
             flashes: Vec::new(),
             stats: Stats::default(),
             paused: false,
@@ -1150,14 +1207,22 @@ impl Sim {
     fn update_alerts(&mut self) {
         let now = self.time;
         self.flashes.retain(|(_, t)| *t > now);
-        let mut alerts: Vec<String> = self.flashes.iter().map(|(s, _)| s.clone()).collect();
+        self.notices = self.flashes.iter().map(|(s, _)| s.clone()).collect();
+        let mut alerts: Vec<Alert> = Vec::new();
         let ap = &self.airport;
+        let alarm = |location: String, who: &[&Aircraft], text: &str| Alert {
+            stage: Stage::Alarm,
+            location,
+            ids: who.iter().map(|a| a.id).collect(),
+            names: who.iter().map(|a| a.shown_name().to_string()).collect(),
+            text: text.to_string(),
+        };
         for r in 0..ap.runways.len() {
+            let rwy = format!("RWY {}", ap.runways[r].names.join("/"));
             let on_rwy: Vec<&Aircraft> =
                 self.aircraft.iter().filter(|a| a.on_ground() && ap.runway_at(a.pos, 5.0) == Some(r)).collect();
             if on_rwy.len() >= 2 && on_rwy.iter().any(|a| a.gs > 20.0 * KT) {
-                let names: Vec<&str> = on_rwy.iter().map(|a| a.shown_name()).collect();
-                alerts.push(format!("RUNWAY INCURSION: {}", names.join(" / ")));
+                alerts.push(alarm(rwy.clone(), &on_rwy, "RUNWAY INCURSION"));
             }
             for a in &self.aircraft {
                 if a.phase == Phase::Approach
@@ -1167,7 +1232,7 @@ impl Sim {
                 {
                     let d = -(a.pos - end.threshold).dot(end.dir);
                     if d < 2.0 * NM && !on_rwy.is_empty() {
-                        alerts.push(format!("RWY OCCUPIED: {} on short final", a.callsign));
+                        alerts.push(alarm(format!("RWY {}", end.name), &[a], "RWY OCCUPIED"));
                     }
                 }
             }
@@ -1177,11 +1242,26 @@ impl Sim {
             for b in &ground[k + 1..] {
                 let parked = |x: &Aircraft| matches!(x.phase, Phase::AtStand | Phase::Cleared | Phase::Parked);
                 if a.pos.dist(b.pos) < 35.0 && !(parked(a) && parked(b)) {
-                    alerts.push(format!("PROXIMITY: {} / {}", a.shown_name(), b.shown_name()));
+                    alerts.push(alarm(where_is(ap, a), &[a, b], "PROXIMITY"));
                 }
             }
         }
+        // Non-cooperative traffic (no transponder, no flight plan): ALARM while it flies or
+        // moves, INFORMATION once it stands still on a stand, for as long as it is there.
+        for a in self.aircraft.iter().filter(|a| a.unknown) {
+            let mut al = alarm(where_is(ap, a), &[a], "NON COOP");
+            if a.phase == Phase::Parked {
+                al.stage = Stage::Information;
+            }
+            alerts.push(al);
+        }
+        alerts.sort_by_key(|a| a.stage != Stage::Alarm);
         self.alerts = alerts;
+    }
+
+    /// The most severe alert an aircraft is involved in.
+    pub fn alert_for(&self, id: u32) -> Option<&Alert> {
+        self.alerts.iter().find(|a| a.ids.contains(&id))
     }
 }
 
@@ -1768,6 +1848,11 @@ mod scenario_tests {
         let a = s.get(santa).unwrap();
         assert_eq!((a.phase, a.actype.as_str()), (Phase::Unannounced, "SLEI"));
         assert!(s.actions(a).is_empty());
+        // SMAS-style NON COOP alert: ALARM while it flies and moves, INFORMATION on the stand.
+        let al = s.alert_for(santa).expect("NON COOP alert");
+        assert_eq!((al.stage, al.text.as_str(), al.location.as_str()), (Stage::Alarm, "NON COOP", "AIR"));
+        assert_eq!(al.names, ["UNKNOWN"]);
+        let mut seen_y = false;
         let mut touched = false;
         for _ in 0..900 {
             s.run_for(1.0);
@@ -1781,6 +1866,11 @@ mod scenario_tests {
                 );
                 assert!(s.airport.runway_at(a.pos, 5.0).is_none());
             }
+            let al = s.alert_for(santa).unwrap();
+            if a.phase == Phase::UnannouncedTaxi && al.location == "TWY Y" {
+                assert_eq!(al.stage, Stage::Alarm);
+                seen_y = true;
+            }
             if a.phase == Phase::Parked {
                 break;
             }
@@ -1788,6 +1878,9 @@ mod scenario_tests {
         let a = s.get(santa).unwrap();
         assert!(touched);
         assert_eq!((a.phase, s.airport.nodes[a.node.unwrap()].name.as_str()), (Phase::Parked, "28"));
+        assert!(seen_y, "the alert never said TWY Y");
+        let al = s.alert_for(santa).unwrap();
+        assert_eq!((al.stage, al.text.as_str(), al.location.as_str()), (Stage::Information, "NON COOP", "STAND 28"));
     }
 
     #[test]
