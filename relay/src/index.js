@@ -22,6 +22,7 @@ const MODEL = "universal-3-5-pro";
 const MAX_BYTES = 2_500_000;
 // Text to speech: the same settings as src/tts.rs.
 const TTS_MODEL = "eleven_flash_v2"; // English; reads the IPA phoneme tags the app adds
+const TTS_MULTILINGUAL_MODEL = "eleven_flash_v2_5"; // for a transmission in another language (body.language)
 const TTS_FORMAT = "ulaw_8000";
 // 400 characters of speech plus the phoneme tags of the pronunciation dictionary.
 const MAX_TEXT = 1200;
@@ -100,6 +101,9 @@ async function speak(request, env, cors, reply) {
   const voice = typeof body.voice_id === "string" ? body.voice_id : "";
   if (!text || text.length > MAX_TEXT) return reply(400, `text must be 1-${MAX_TEXT} characters`);
   if (!/^[A-Za-z0-9]{10,40}$/.test(voice)) return reply(400, "invalid voice_id");
+  const language = body.language === undefined ? "en" : body.language;
+  if (typeof language !== "string" || !/^[a-z]{2}$/.test(language)) return reply(400, "invalid language");
+  const english = language === "en";
   let upstream;
   try {
     upstream = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=${TTS_FORMAT}`, {
@@ -107,9 +111,10 @@ async function speak(request, env, cors, reply) {
       headers: { "xi-api-key": env.ELEVENLABS_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({
         text,
-        model_id: TTS_MODEL,
-        language_code: "en",
-        voice_settings: { stability: 0.6, similarity_boost: 0.75, speed: 1.2 }, // 1.2 is the API maximum
+        model_id: english ? TTS_MODEL : TTS_MULTILINGUAL_MODEL,
+        language_code: language,
+        // Pilots talk fast (1.2 is the API maximum); a speech in another language is unhurried.
+        voice_settings: { stability: 0.6, similarity_boost: 0.75, speed: english ? 1.2 : 1.0 },
       }),
     });
   } catch (e) {

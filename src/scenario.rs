@@ -64,6 +64,9 @@ pub struct Flight {
     /// gives a callsign).
     #[serde(default)]
     pub says: Option<String>,
+    /// Language of `says` (ISO 639-1, e.g. "no"); English if not given.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 impl Flight {

@@ -174,6 +174,8 @@ pub struct LogEntry {
     pub time: f64,
     pub who: Who,
     pub text: String,
+    /// Language of a transmission that is not in English (ISO 639-1, e.g. "no"): spoken as it is.
+    pub lang: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -535,6 +537,7 @@ impl Sim {
         self.aircraft.push(ac);
         if let Some(text) = &f.says {
             self.pilot(UNKNOWN_STATION, text.clone());
+            self.log.last_mut().unwrap().lang = f.language.clone().filter(|l| l != "en");
         }
         Ok(())
     }
@@ -561,7 +564,7 @@ impl Sim {
     }
 
     fn say(&mut self, who: Who, text: String) {
-        self.log.push(LogEntry { time: self.time, who, text });
+        self.log.push(LogEntry { time: self.time, who, text, lang: None });
     }
     pub fn system(&mut self, text: String) {
         self.say(Who::System, text);
@@ -1833,7 +1836,7 @@ mod scenario_tests {
         let sc = Scenario::from_json(Scenario::BUILTIN[0].1).unwrap();
         let mut s = Sim::from_scenario(airport_for("ENBR"), &sc).unwrap();
         let at = sc.flights.iter().find(|f| f.land_on.is_some()).unwrap().at;
-        assert_eq!(at, 260.0, "Santa appears at 21:44:20");
+        assert_eq!(at, 265.0, "Santa appears at 21:44:25");
         s.run_for(at as f32 + 1.0);
         let santa = s.aircraft.iter().find(|a| a.unknown).map(|a| a.id).expect("santa is on the way");
         let a = s.get(santa).unwrap();
@@ -1846,7 +1849,10 @@ mod scenario_tests {
         // One call on the frequency when he appears, without a callsign.
         let calls: Vec<&LogEntry> = s.log.iter().filter(|l| l.who == Who::Pilot(UNKNOWN_STATION.into())).collect();
         assert_eq!(calls.len(), 1);
-        assert_eq!((calls[0].time.round(), calls[0].text.as_str()), (at as _, "Ho, ho, ho!"));
+        assert_eq!(calls[0].time.round(), at);
+        assert!(calls[0].text.starts_with("Kjære alle sammen!") && calls[0].text.ends_with("ATM time!"));
+        assert_eq!(calls[0].lang.as_deref(), Some("no"));
+        assert!(calls[0].text.chars().count() <= crate::tts::MAX_SPEECH);
         // SMAS-style NON COOP alert: ALARM while it moves, INFORMATION on the stand.
         let al = s.alert_for(santa).expect("NON COOP alert");
         assert_eq!((al.stage, al.text.as_str(), al.location.as_str()), (Stage::Alarm, "NON COOP", "TWY Y"));

@@ -10,6 +10,8 @@
 /// Low-latency English model; the relay uses the same settings. Unlike `eleven_flash_v2_5`
 /// it reads phoneme tags (`with_pronunciations`); the multilingual model drops those words.
 pub const MODEL: &str = "eleven_flash_v2";
+/// Low-latency multilingual model, for the transmissions that are not in English.
+pub const MULTILINGUAL_MODEL: &str = "eleven_flash_v2_5";
 /// 8 kHz 8-bit G.711 μ-law: small to download; the relay asks for the same.
 pub const OUTPUT_FORMAT: &str = "ulaw_8000";
 const FORMAT_RATE: u32 = 8_000;
@@ -19,20 +21,28 @@ pub const RATE: u32 = 24_000;
 pub const FALLBACK_VOICE: &str = "JBFqnCBsd6RMkjVDRZzb";
 /// Longest text sent for one transmission.
 pub const MAX_TEXT: usize = 400;
+/// Longest text of a transmission not in English (a scripted speech); the relay allows 1200.
+pub const MAX_SPEECH: usize = 1200;
+/// Speaking speed of a transmission not in English: unhurried.
+pub const SPEECH_SPEED: f64 = 1.0;
 /// Speaking speed asked of ElevenLabs: its maximum (the API accepts 0.7–1.2).
 /// f64: as f32 it would be sent as 1.2000000476837158, which ElevenLabs rejects as above 1.2.
 pub const SPEED: f64 = 1.2;
 /// Pilots and controller talk faster still: playback tempo on top of `SPEED`, pitch kept (1.05 = 5 % faster).
 pub const PLAYBACK_TEMPO: f32 = 1.05;
 
-/// JSON body of a text-to-speech request.
-pub fn request_json(text: &str) -> serde_json::Value {
+/// JSON body of a text-to-speech request; `lang` for a transmission not in English.
+pub fn request_json(text: &str, lang: Option<&str>) -> serde_json::Value {
+    let (model, code, speed) = match lang {
+        Some(l) => (MULTILINGUAL_MODEL, l, SPEECH_SPEED),
+        // Pilots talk quickly and evenly on the radio.
+        None => (MODEL, "en", SPEED),
+    };
     serde_json::json!({
         "text": text,
-        "model_id": MODEL,
-        "language_code": "en",
-        // Pilots talk quickly and evenly on the radio.
-        "voice_settings": { "stability": 0.6, "similarity_boost": 0.75, "speed": SPEED },
+        "model_id": model,
+        "language_code": code,
+        "voice_settings": { "stability": 0.6, "similarity_boost": 0.75, "speed": speed },
     })
 }
 
@@ -101,14 +111,14 @@ pub const ACCENTS: &[(&str, &[&str], &[&str])] = &[
 /// slow and jolly. Eric (premade, about 6.5) is the fallback.
 pub const CONTROLLER_VOICES: &[&str] = &["s2xtA7B2CTXPPlJzch1v", "cjVigY5qzO86Huf0OWal"];
 
-/// "Bill": deep, slow and jolly; too slow for the controller, right for an unknown station.
-pub const UNKNOWN_STATION_VOICE: &str = "pqHfZKP75CvOlQylNhV4";
+/// The unknown station (Santa on the Bergen evening, who speaks Norwegian): Helge ("Natural,
+/// Deep and Calm", a Norwegian library voice no pilot uses), then Øyvind ("Deep, Calm").
+pub const UNKNOWN_STATION_VOICES: &[&str] = &["vUmLiNBm6MDcy1NUHaVr", "nhvaqgRyAq6BmFs3WcdX"];
 
 /// Voices to try for a pilot, in order: the accent of the airline (if listed), then `pool`.
 pub fn pilot_voices(callsign: &str, pool: &[String]) -> Vec<String> {
     if callsign == crate::sim::UNKNOWN_STATION {
-        // Unknown traffic (Santa on the Bergen evening): a deep, slow, jolly voice.
-        let mut out = vec![UNKNOWN_STATION_VOICE.to_string()];
+        let mut out: Vec<String> = UNKNOWN_STATION_VOICES.iter().map(|v| v.to_string()).collect();
         out.extend(pool.first().cloned());
         return out;
     }
@@ -417,13 +427,13 @@ pub fn voices() -> Result<Vec<String>, String> {
 
 /// Synthesise one transmission (desktop). Blocks until the audio is back.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn synthesize(text: &str, voice: &str) -> Result<Vec<f32>, String> {
+pub fn synthesize(text: &str, voice: &str, lang: Option<&str>) -> Result<Vec<f32>, String> {
     let key = api_key()?;
     let url = format!("https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format={OUTPUT_FORMAT}");
     let mut resp = agent()
         .post(&url)
         .header("xi-api-key", &key)
-        .send_json(request_json(text))
+        .send_json(request_json(text, lang))
         .map_err(|e| format!("voice service unreachable: {e}"))?;
     let status = resp.status().as_u16();
     if status != 200 {
@@ -481,8 +491,18 @@ pub async fn voices_via_relay(relay: &str, password: &str) -> Result<Vec<String>
 }
 
 #[cfg(target_arch = "wasm32")]
-pub async fn synthesize_via_relay(relay: &str, password: &str, text: &str, voice: &str) -> Result<Vec<f32>, String> {
-    let body = serde_json::json!({ "text": text, "voice_id": voice }).to_string();
+pub async fn synthesize_via_relay(
+    relay: &str,
+    password: &str,
+    text: &str,
+    voice: &str,
+    lang: Option<&str>,
+) -> Result<Vec<f32>, String> {
+    let mut body = serde_json::json!({ "text": text, "voice_id": voice });
+    if let Some(l) = lang {
+        body["language"] = l.into();
+    }
+    let body = body.to_string();
     let (status, bytes) = relay_fetch(relay, password, "/speak", Some(body)).await?;
     if status != 200 {
         return Err(relay_error(status, &bytes));
@@ -591,7 +611,7 @@ mod tests {
         let hz = crossings / 2.0 / (mid.len() as f32 / RATE as f32);
         assert!((hz - 200.0).abs() < 10.0, "{hz} Hz");
         assert!(level(1500.0) > 0.05 && level(100.0) < 0.005 && level(8000.0) < 0.005);
-        let body = request_json("Pushing back, Lufthansa four five two.");
+        let body = request_json("Pushing back, Lufthansa four five two.", None);
         assert_eq!(body["model_id"], MODEL);
         assert!(body.to_string().contains(r#""speed":1.2,"#) || body.to_string().contains(r#""speed":1.2}"#));
         assert_eq!(body["text"], "Pushing back, Lufthansa four five two.");

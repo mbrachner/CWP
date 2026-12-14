@@ -251,7 +251,7 @@ hand-offs). Picking the scenario again restarts it.
 
 | Scenario | Runway | What it trains |
 |----------|--------|----------------|
-| ENBR 1 Quiet evening | 35 | One departure and one arrival (and Santa at 21:44:20): the whole flow once |
+| ENBR 1 Quiet evening | 35 | One departure and one arrival (and Santa at 21:44:25): the whole flow once |
 | ENBR 2 Morning departure bank | 35 | Nine departures from neighbouring stands within ten minutes, three arrivals in between |
 | ENBR 3 Southerly, mixed | 17 | Arrivals about four minutes apart, a departure in every gap |
 
@@ -275,7 +275,9 @@ stand by itself. It raises a NON COOP alert:
 ALARM while it moves, INFORMATION once it stands on the stand, labelled "UNKNOWN". (The SMAS specification
 itself cannot detect non-cooperative mobiles and defines no such alert; it asks for a list of them "through means
 of an additional table, mobile list or labels on the HMI", which this alert provides.) Its type can be `SLEI`, which the radar draws as a sleigh with two reindeer.
-An optional `"says": "Ho, ho, ho!"` is transmitted once when it appears, from "UNKNOWN", in a deep, slow voice.
+An optional `"says": "…"` is transmitted once when it appears, from "UNKNOWN", in a deep, calm Norwegian voice;
+with `"language": "no"` (any ISO 639-1 code) it is read as written by ElevenLabs' multilingual model (up to 1200
+characters) instead of as English radio phraseology. Santa uses it for a Christmas greeting in Norwegian.
 
 `at` is seconds after the start. A departure (`to`) appears at its stand and asks for clearance `call` seconds
 later; an arrival (`from`) appears on final `final_nm` out and parks at its stand. If the stand is taken, another

@@ -50,11 +50,11 @@ impl Conn {
 
     /// Speak `text` in the first of `voices` that works.
     #[cfg(not(target_arch = "wasm32"))]
-    fn speak(&self, text: String, voices: Vec<String>, refused: Refused, slot: Slot<Vec<f32>>) {
+    fn speak(&self, text: String, lang: Option<String>, voices: Vec<String>, refused: Refused, slot: Slot<Vec<f32>>) {
         std::thread::spawn(move || {
             let mut last = Err("no voice".to_string());
             for (i, v) in voices.iter().enumerate() {
-                last = tts::synthesize(&text, v);
+                last = tts::synthesize(&text, v, lang.as_deref());
                 if !retry_with_next(&last, i, &voices, &refused) {
                     break;
                 }
@@ -70,12 +70,12 @@ impl Conn {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn speak(&self, text: String, voices: Vec<String>, refused: Refused, slot: Slot<Vec<f32>>) {
+    fn speak(&self, text: String, lang: Option<String>, voices: Vec<String>, refused: Refused, slot: Slot<Vec<f32>>) {
         let (url, pw) = (self.url.clone(), self.password.clone());
         wasm_bindgen_futures::spawn_local(async move {
             let mut last = Err("no voice".to_string());
             for (i, v) in voices.iter().enumerate() {
-                last = tts::synthesize_via_relay(&url, &pw, &text, v).await;
+                last = tts::synthesize_via_relay(&url, &pw, &text, v, lang.as_deref()).await;
                 if !retry_with_next(&last, i, &voices, &refused) {
                     break;
                 }
@@ -214,10 +214,17 @@ impl PilotVoices {
             if self.queue.len() >= MAX_QUEUE {
                 continue; // falling behind: skip rather than talk minutes late
             }
-            let mut text = voice::speakable(&e.text);
-            text.truncate(text.char_indices().nth(tts::MAX_TEXT).map(|(i, _)| i).unwrap_or(text.len()));
+            // English radio phraseology is made speakable; a speech in another language is read as written.
+            let (mut text, max) = match e.lang {
+                None => (voice::speakable(&e.text), tts::MAX_TEXT),
+                Some(_) => (e.text.clone(), tts::MAX_SPEECH),
+            };
+            text.truncate(text.char_indices().nth(max).map(|(i, _)| i).unwrap_or(text.len()));
+            if e.lang.is_none() {
+                text = tts::with_pronunciations(&text);
+            }
             let slot: Slot<Vec<f32>> = Default::default();
-            conn.speak(tts::with_pronunciations(&text), voices, self.refused.clone(), slot.clone());
+            conn.speak(text, e.lang.clone(), voices, self.refused.clone(), slot.clone());
             self.queue.push_back(slot);
         }
         self.seen = len;
