@@ -336,23 +336,21 @@ impl CwpApp {
                     }
                 }
             });
-            let scenarios = Scenario::for_airport(&s.airport.icao);
-            if !scenarios.is_empty() {
-                let current = match self.scenario_choice {
-                    Some(i) => Scenario::BUILTIN[i].0,
-                    None => "Random traffic",
-                };
-                egui::ComboBox::from_id_salt("scenario").selected_text(current).show_ui(ui, |ui| {
-                    if ui.selectable_label(self.scenario_choice.is_none(), "Random traffic").clicked() {
-                        pick_scenario = Some(None);
+            // Every airport has the Traffic menu; most only offer random traffic.
+            let current = match self.scenario_choice {
+                Some(i) => Scenario::BUILTIN[i].0,
+                None => "Random traffic",
+            };
+            egui::ComboBox::from_id_salt("scenario").selected_text(current).show_ui(ui, |ui| {
+                if ui.selectable_label(self.scenario_choice.is_none(), "Random traffic").clicked() {
+                    pick_scenario = Some(None);
+                }
+                for i in Scenario::for_airport(&s.airport.icao) {
+                    if ui.selectable_label(self.scenario_choice == Some(i), Scenario::BUILTIN[i].0).clicked() {
+                        pick_scenario = Some(Some(i));
                     }
-                    for i in scenarios {
-                        if ui.selectable_label(self.scenario_choice == Some(i), Scenario::BUILTIN[i].0).clicked() {
-                            pick_scenario = Some(Some(i));
-                        }
-                    }
-                });
-            }
+                }
+            });
             ui.separator();
             ui.label(RichText::new(s.clock()).monospace().size(16.0).color(Color32::from_rgb(140, 230, 140)));
             ui.separator();

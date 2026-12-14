@@ -243,8 +243,8 @@ python3 scripts/raster_chart_signs.py AD2-ENBR-2-1.pdf assets/airports/enbr.json
 
 ### Fixed scenarios
 
-Next to the airport picker, the **Traffic** menu offers "Random traffic" (the default) or a fixed scenario for
-that airport. A scenario is the same in every run: runway, wind, ATIS, clock time and a timeline of flights with
+Next to the airport picker, the **Traffic** menu offers "Random traffic" (the default) and the fixed scenarios
+written for that airport (so far only Bergen has some; at the others the menu only holds random traffic). A scenario is the same in every run: runway, wind, ATIS, clock time and a timeline of flights with
 callsign, type, stand and destination or origin. Nothing else is generated: no random traffic and no turnarounds.
 When the last flight is handed off or on stand, the log shows a summary (departures, arrivals, go-arounds, late
 hand-offs). Picking the scenario again restarts it.
