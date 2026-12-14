@@ -1850,7 +1850,7 @@ mod scenario_tests {
         let calls: Vec<&LogEntry> = s.log.iter().filter(|l| l.who == Who::Pilot(UNKNOWN_STATION.into())).collect();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].time.round(), at);
-        assert!(calls[0].text.starts_with("Kjære alle sammen!") && calls[0].text.ends_with("ATM time!"));
+        assert!(calls[0].text.starts_with("Kjære alle sammen!") && calls[0].text.ends_with("står bak ATM-timen!"));
         assert_eq!(calls[0].lang.as_deref(), Some("no"));
         assert!(calls[0].text.chars().count() <= crate::tts::MAX_SPEECH);
         // SMAS-style NON COOP alert: ALARM while it moves, INFORMATION on the stand.
