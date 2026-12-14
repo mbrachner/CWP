@@ -1433,6 +1433,26 @@ mod tests {
     }
 
     #[test]
+    fn taxi_via_after_pushback() {
+        let ap = Airport::from_json(include_str!("../assets/airports/enbr.json")).unwrap();
+        let mut s = Sim::new(ap, 5);
+        s.auto_traffic = false;
+        let dep = s.spawn_departure(Some(1.0)).unwrap();
+        s.clearance(dep).unwrap();
+        s.pushback(dep).unwrap();
+        run_until(&mut s, dep, Phase::ReadyTaxi, 300.0);
+        // The taxiways of the default route, as a controller would say them (without A9 itself).
+        let a = s.get(dep).unwrap();
+        let ap = &s.airport;
+        let h = ap.find_node(NodeKind::Holding, "A9").unwrap();
+        let route = ap.route(a.node.unwrap(), h, &[]).unwrap();
+        let via: Vec<String> = ap.route_taxiways(&route).into_iter().filter(|t| t != "A9").collect();
+        assert!(!via.is_empty());
+        s.taxi(dep, Some("A9"), &via).unwrap_or_else(|e| panic!("via {via:?}: {e}"));
+        run_until(&mut s, dep, Phase::HoldingShort, 1500.0);
+    }
+
+    #[test]
     fn entc_single_runway_cycle() {
         for rwy in ["36", "18"] {
             let ap = Airport::from_json(include_str!("../assets/airports/entc.json")).unwrap();

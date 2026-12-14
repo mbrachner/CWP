@@ -470,16 +470,26 @@ impl Airport {
     }
 
     /// Shortest taxi route from `from` to `to` (both included), never using the runway.
-    /// If `via` is non-empty, only those taxiways are used, plus edges touching the endpoints.
+    /// If `via` is non-empty, only those taxiways are used, plus unnamed (apron) edges, the
+    /// taxiways the aircraft starts on and the taxiway named like the destination: the lead-in to
+    /// holding point A9 is taxiway A9, which a controller does not repeat after "via".
     pub fn route(&self, from: NodeId, to: NodeId, via: &[String]) -> Option<Vec<NodeId>> {
+        let start: Vec<&str> = self.adj[from].iter().map(|&(_, ei)| self.edges[ei].taxiway.as_str()).collect();
+        let dest = self.nodes[to].name.as_str();
         self.search(
             from,
             |v| v == to,
             // Stands are dead ends: only enter the one we are going to.
             |v| self.nodes[v].kind != NodeKind::Runway && (self.nodes[v].kind != NodeKind::Stand || v == to),
             |e| {
+                let t = e.taxiway.as_str();
                 let touches_end = e.a == from || e.b == from || e.a == to || e.b == to;
-                via.is_empty() || e.taxiway.is_empty() || touches_end || via.iter().any(|t| t == &e.taxiway)
+                via.is_empty()
+                    || t.is_empty()
+                    || touches_end
+                    || t == dest
+                    || start.contains(&t)
+                    || via.iter().any(|v| v == t)
             },
             f32::INFINITY,
         )
@@ -638,6 +648,30 @@ mod tests {
 
     fn entc() -> Airport {
         Airport::from_json(include_str!("../assets/airports/entc.json")).unwrap()
+    }
+
+    /// A clearance names the taxiways but not the lead-in to the holding point, which carries
+    /// the holding point's name (A9 at Bergen, A at Tromsø).
+    #[test]
+    fn via_without_the_holding_points_own_taxiway() {
+        for (name, json) in Airport::BUILTIN {
+            let ap = Airport::from_json(json).unwrap();
+            for end in ap.runways.iter().flat_map(|r| r.names.clone()) {
+                let e = ap.runway_end(&end).unwrap();
+                let h = ap.holding_for_end(&e).unwrap();
+                let hp = &ap.nodes[h].name;
+                for s in ap.stands() {
+                    let Some(entry) = ap.stand_entry(s) else { continue };
+                    let Some(r) = ap.route(entry, h, &[]) else { continue };
+                    let via: Vec<String> = ap.route_taxiways(&r).into_iter().filter(|t| t != hp).collect();
+                    assert!(
+                        ap.route(entry, h, &via).is_some(),
+                        "{name}: stand {} to {hp} via {via:?}",
+                        ap.nodes[s].name
+                    );
+                }
+            }
+        }
     }
 
     #[test]
