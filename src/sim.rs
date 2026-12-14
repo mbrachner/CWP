@@ -710,7 +710,7 @@ impl Sim {
                 (stand, a.runway.clone(), stand)
             }
         };
-        let route = ap.route(start, dest, via).ok_or("no taxi route through the VIA taxiways in that order")?;
+        let route = ap.route(start, dest, via).ok_or("no taxi route found (check VIA)")?;
         let names: Vec<String> = ap.route_taxiways(&route).into_iter().filter(|n| n != &ap.nodes[dest].name).collect();
         let dest_name = ap.nodes[dest].name.clone();
         let a = &mut self.aircraft[i];

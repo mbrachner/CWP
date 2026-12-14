@@ -470,73 +470,29 @@ impl Airport {
     }
 
     /// Shortest taxi route from `from` to `to` (both included), never using the runway.
-    ///
-    /// With a `via` list the route uses those taxiways in that order. As in a real clearance,
-    /// what joins them need not be named: apron lanes, the taxiway the aircraft starts on, the
-    /// lead-in named like the destination (taxiway A9 into holding point A9) and short
-    /// connectors between two listed taxiways (W to Y over H at Bergen). Taxiways that are not
-    /// listed cost `OFF_VIA` times their length, so the route keeps them as short as it can.
-    /// None if no route uses every listed taxiway in order.
+    /// If `via` is non-empty, only those taxiways are used, plus unnamed (apron) edges, the
+    /// taxiways the aircraft starts on and the taxiway named like the destination: the lead-in to
+    /// holding point A9 is taxiway A9, which a controller does not repeat after "via".
     pub fn route(&self, from: NodeId, to: NodeId, via: &[String]) -> Option<Vec<NodeId>> {
-        /// Cost factor for a named taxiway that is not in the clearance.
-        const OFF_VIA: f32 = 8.0;
-        let passable = |v: NodeId| {
-            // Stands are dead ends: only enter the one we are going to.
-            self.nodes[v].kind != NodeKind::Runway && (self.nodes[v].kind != NodeKind::Stand || v == to)
-        };
-        if via.is_empty() {
-            return self.search(from, |v| v == to, passable, |_| true, f32::INFINITY);
-        }
         let start: Vec<&str> = self.adj[from].iter().map(|&(_, ei)| self.edges[ei].taxiway.as_str()).collect();
         let dest = self.nodes[to].name.as_str();
-        // Dijkstra over (node, number of listed taxiways reached so far).
-        let k_max = via.len();
-        let state = |v: NodeId, k: usize| v * (k_max + 1) + k;
-        let mut dist = vec![f32::INFINITY; self.nodes.len() * (k_max + 1)];
-        let mut prev = vec![usize::MAX; dist.len()];
-        let mut heap = BinaryHeap::new();
-        dist[state(from, 0)] = 0.0;
-        heap.push(Reverse((0u64, from, 0usize)));
-        let mut found = None;
-        while let Some(Reverse((key, u, k))) = heap.pop() {
-            let d = dist[state(u, k)];
-            if ((d * 10.0) as u64) < key {
-                continue; // stale entry
-            }
-            if u == to && k == k_max {
-                found = Some(state(u, k));
-                break;
-            }
-            for &(v, ei) in &self.adj[u] {
-                if !passable(v) {
-                    continue;
-                }
-                let e = &self.edges[ei];
+        self.search(
+            from,
+            |v| v == to,
+            // Stands are dead ends: only enter the one we are going to.
+            |v| self.nodes[v].kind != NodeKind::Runway && (self.nodes[v].kind != NodeKind::Stand || v == to),
+            |e| {
                 let t = e.taxiway.as_str();
-                let (nk, factor) = if k < k_max && t == via[k] {
-                    (k + 1, 1.0)
-                } else if (k > 0 && t == via[k - 1]) || t.is_empty() || t == dest || start.contains(&t) {
-                    (k, 1.0)
-                } else {
-                    (k, OFF_VIA)
-                };
-                let nd = d + e.len * factor;
-                let ns = state(v, nk);
-                if nd < dist[ns] {
-                    dist[ns] = nd;
-                    prev[ns] = state(u, k);
-                    heap.push(Reverse(((nd * 10.0) as u64, v, nk)));
-                }
-            }
-        }
-        let mut cur = found?;
-        let mut path = vec![cur / (k_max + 1)];
-        while cur != state(from, 0) {
-            cur = prev[cur];
-            path.push(cur / (k_max + 1));
-        }
-        path.reverse();
-        Some(path)
+                let touches_end = e.a == from || e.b == from || e.a == to || e.b == to;
+                via.is_empty()
+                    || t.is_empty()
+                    || touches_end
+                    || t == dest
+                    || start.contains(&t)
+                    || via.iter().any(|v| v == t)
+            },
+            f32::INFINITY,
+        )
     }
 
     /// Dijkstra from `from` to the nearest node satisfying `is_target`, entering only `passable`
@@ -716,23 +672,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn via_fills_in_connectors_and_keeps_the_order() {
-        let ap = enbr();
-        let s = ap.find_node(NodeKind::Stand, "23").unwrap();
-        let from = *ap.pushback_path(s).unwrap().last().unwrap();
-        let h = ap.find_node(NodeKind::Holding, "A9").unwrap();
-        let via = |v: &[&str]| v.iter().map(|t| t.to_string()).collect::<Vec<_>>();
-        // W and Y only meet through the connectors B-H: one of them is added.
-        let r = ap.route(from, h, &via(&["M", "W", "Y"])).expect("M W Y");
-        let names = ap.route_taxiways(&r);
-        let pos = |t: &str| names.iter().position(|n| n == t).unwrap_or_else(|| panic!("{t} not in {names:?}"));
-        assert!(pos("M") < pos("W") && pos("W") < pos("Y"), "{names:?}");
-        assert_eq!(names.len(), 5, "one connector only: {names:?}");
-        // An unknown taxiway is refused.
-        assert!(ap.route(from, h, &via(&["M", "Q"])).is_none());
     }
 
     #[test]

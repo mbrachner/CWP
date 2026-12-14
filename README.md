@@ -78,7 +78,7 @@ selected aircraft; several instructions can be chained (`DLH123 LU CTO`). Case-i
 |---------|--------|---------|
 | `CLR` | F1 | IFR clearance (SID + squawk assigned) |
 | `PUSH` / `PB` | F2 | Push back approved |
-| `TAXI [rwy\|hp\|stand] [VIA x y …]` | F3 | Departures: to the holding point of a runway (`TAXI 27`), or an intersection (`TAXI A5`). Arrivals: to the assigned stand or another one (`TAXI 14`). `VIA` makes the route use those taxiways in that order. What joins them need not be listed: apron lanes, the taxiway the aircraft is on, the lead-in named like the holding point (A9 into A9) and connectors between two listed taxiways (`VIA M W Y` at Bergen adds G or H between W and Y). |
+| `TAXI [rwy\|hp\|stand] [VIA x y …]` | F3 | Departures: to the holding point of a runway (`TAXI 27`), or an intersection (`TAXI A5`). Arrivals: to the assigned stand or another one (`TAXI 14`). `VIA` restricts the route to those taxiways; apron lanes, the taxiway the aircraft is on and the lead-in named like the holding point (A9 into A9) need not be listed. |
 | `HOLD` / `CONT` | F8 / F9 | Hold position / continue taxi |
 | `LU` | F4 | Line up and wait |
 | `CTO` | F5 | Cleared for take-off (lines up first if needed) |
