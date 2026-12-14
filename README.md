@@ -241,6 +241,38 @@ the layout and writes the signs (needs `pip install pymupdf numpy`):
 python3 scripts/raster_chart_signs.py AD2-ENBR-2-1.pdf assets/airports/enbr.json
 ```
 
+### Fixed scenarios
+
+Next to the airport picker, the **Traffic** menu offers "Random traffic" (the default) or a fixed scenario for
+that airport. A scenario is the same in every run: runway, wind, ATIS, clock time and a timeline of flights with
+callsign, type, stand and destination or origin. Nothing else is generated: no random traffic and no turnarounds.
+When the last flight is handed off or on stand, the log shows a summary (departures, arrivals, go-arounds, late
+hand-offs). Picking the scenario again restarts it.
+
+| Scenario | Runway | What it trains |
+|----------|--------|----------------|
+| ENBR 1 Quiet evening | 35 | Two departures and two arrivals, well spaced: the whole flow once |
+| ENBR 2 Morning departure bank | 35 | Nine departures from neighbouring stands within ten minutes, three arrivals in between |
+| ENBR 3 Southerly, mixed | 17 | Arrivals about four minutes apart, a departure in every gap |
+
+Scenarios are JSON files in `assets/scenarios` and are listed in `Scenario::BUILTIN` (`src/scenario.rs`):
+
+```json
+{
+ "name": "ENBR 1 Quiet evening", "airport": "ENBR", "description": "…",
+ "start": "21:40", "runway": "35", "wind": [320, 6], "atis": "K", "seed": 11,
+ "flights": [
+  {"at": 0, "callsign": "WIF684", "type": "DH8D", "stand": "1R", "to": "ENZV", "call": 5},
+  {"at": 60, "callsign": "NAX603", "type": "B738", "stand": "25", "from": "ENGM", "final_nm": 10}
+ ]
+}
+```
+
+`at` is seconds after the start. A departure (`to`) appears at its stand and asks for clearance `call` seconds
+later; an arrival (`from`) appears on final `final_nm` out and parks at its stand. If the stand is taken, another
+free one is used; an arrival too close behind another comes 20 s later. A test works every scenario to the end with
+a simple automatic controller, without go-arounds.
+
 ### File format
 
 Layouts are JSON in local metres (x east, y north):

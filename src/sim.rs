@@ -224,6 +224,8 @@ struct Snap {
     id: u32,
     pos: P,
     ground: bool,
+    /// Standing on its stand (parked or not yet pushed): off the taxi lane, never blocks.
+    on_stand: bool,
     /// Runway index when on a runway surface (ground only).
     on_runway: Option<usize>,
 }
@@ -259,6 +261,11 @@ const TYPES: &[(&str, char, f32)] = &[
     ("E295", 'M', 35.1),
     ("A332", 'H', 60.3),
 ];
+/// Type designator, wake category and wingspan of a type the simulator knows.
+pub fn aircraft_type(name: &str) -> Option<(&'static str, char, f32)> {
+    TYPES.iter().find(|t| t.0.eq_ignore_ascii_case(name)).copied()
+}
+
 const SID_FIXES: &[&str] = &["KERAX", "LOTIM", "NUBOS", "RAVEN", "TISKO"];
 
 pub struct Sim {
@@ -282,6 +289,11 @@ pub struct Sim {
     pub paused: bool,
     pub speed: f32,
     pub auto_traffic: bool,
+    /// Name of the fixed scenario being flown, if any.
+    pub scenario: Option<String>,
+    /// Scenario flights that have not appeared yet, earliest first.
+    script: VecDeque<crate::scenario::Flight>,
+    script_done: bool,
     rng: Rng,
     next_id: u32,
     next_arrival: f64,
@@ -316,6 +328,9 @@ impl Sim {
             paused: false,
             speed: 1.0,
             auto_traffic: true,
+            scenario: None,
+            script: VecDeque::new(),
+            script_done: false,
             rng,
             next_id: 1,
             next_arrival: 150.0,
@@ -334,6 +349,88 @@ impl Sim {
         }
         let _ = s.spawn_arrival(7.0);
         s
+    }
+
+    /// A session flying a fixed scenario: its runway, wind, ATIS, clock and flights; no random
+    /// traffic and no turnarounds.
+    pub fn from_scenario(airport: Airport, sc: &crate::scenario::Scenario) -> Result<Self, String> {
+        if sc.airport != airport.icao {
+            return Err(format!("scenario {} is for {}, not {}", sc.name, sc.airport, airport.icao));
+        }
+        let mut s = Self::new(airport, sc.seed);
+        s.set_runway(&sc.runway)?;
+        s.log.clear();
+        s.auto_traffic = false;
+        s.start_clock = sc.start_seconds()?;
+        s.wind_dir = sc.wind.0;
+        s.wind_kt = sc.wind.1;
+        s.atis = sc.atis;
+        s.scenario = Some(sc.name.clone());
+        s.script = sc.flights.iter().cloned().collect();
+        let rwy = s.runways_in_use();
+        s.system(format!("{} {} tower position open. {rwy}, ATIS {}.", s.airport.icao, s.airport.name, s.atis));
+        s.system(format!("Scenario: {}. {}", sc.name, sc.description));
+        s.scripted_traffic();
+        Ok(s)
+    }
+
+    /// Bring in the scenario flights that are due. An arrival that would be too close behind
+    /// another one on final comes 20 s later.
+    fn scripted_traffic(&mut self) {
+        while self.script.front().is_some_and(|f| f.at <= self.time) {
+            let f = self.script.pop_front().unwrap();
+            match self.spawn_flight(&f) {
+                Ok(()) => {}
+                Err(e) if e.contains("too close") => {
+                    let mut f = f;
+                    f.at = self.time + 20.0;
+                    let at = self.script.iter().position(|g| g.at > f.at).unwrap_or(self.script.len());
+                    self.script.insert(at, f);
+                    return;
+                }
+                Err(e) => self.system(format!("{}: left out ({e}).", f.callsign)),
+            }
+        }
+        if self.scenario.is_some() && self.script.is_empty() && !self.script_done {
+            let busy = self.aircraft.iter().any(|a| a.phase != Phase::Parked);
+            if !busy {
+                self.script_done = true;
+                let st = &self.stats;
+                let msg = format!(
+                    "Scenario complete: {} departures handed off, {} arrivals on stand, {} go-arounds, {} late hand-offs.",
+                    st.departures, st.arrivals, st.go_arounds, st.late_handoffs
+                );
+                self.system(msg);
+            }
+        }
+    }
+
+    fn spawn_flight(&mut self, f: &crate::scenario::Flight) -> Result<(), String> {
+        let t = aircraft_type(&f.actype).ok_or("unknown type")?;
+        let wanted = self.airport.find_node(NodeKind::Stand, &f.stand);
+        let stand = match wanted {
+            Some(st) if self.stand_free(st) && self.stand_fits(st, t.2) => st,
+            _ => self.free_stand(t.2).ok_or("no free stand")?,
+        };
+        let id = if let Some(to) = &f.to {
+            let ap = &self.airport;
+            let (pos, heading, alt) = (ap.nodes[stand].pos, ap.stand_heading(stand), ap.elevation_ft);
+            let mut ac = self.blank(t, Kind::Departure, stand, pos, heading, alt, Phase::AtStand);
+            ac.node = Some(stand);
+            ac.ades = to.clone();
+            ac.schedule(Request::Clearance, f.call.unwrap_or(5.0));
+            let id = ac.id;
+            self.aircraft.push(ac);
+            id
+        } else {
+            self.spawn_arrival_with(f.final_nm.unwrap_or(10.0), Some((t, stand)))?
+        };
+        let a = self.aircraft.iter_mut().find(|a| a.id == id).unwrap();
+        a.callsign = f.callsign.clone();
+        if let Some(from) = &f.from {
+            a.adep = from.clone();
+        }
+        Ok(())
     }
 
     pub fn tower_name(&self) -> String {
@@ -559,6 +656,15 @@ impl Sim {
 
     /// Add an arrival established on final at `dist_nm` from the threshold of the arrival runway.
     pub fn spawn_arrival(&mut self, dist_nm: f32) -> Result<u32, String> {
+        self.spawn_arrival_with(dist_nm, None)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn spawn_arrival_with(
+        &mut self,
+        dist_nm: f32,
+        given: Option<((&'static str, char, f32), NodeId)>,
+    ) -> Result<u32, String> {
         let end = self.airport.runway_end(&self.arr_runway).ok_or("no arrival runway")?;
         let too_close = self.aircraft.iter().any(|a| {
             matches!(a.phase, Phase::Approach)
@@ -568,7 +674,10 @@ impl Sim {
         if too_close {
             return Err("another arrival is too close on final".into());
         }
-        let (t, stand) = self.type_and_stand().ok_or("no free stand")?;
+        let (t, stand) = match given {
+            Some(g) => g,
+            None => self.type_and_stand().ok_or("no free stand")?,
+        };
         let pos = end.threshold - end.dir * (dist_nm * NM);
         let alt = self.airport.elevation_ft + (dist_nm * NM + AIM_POINT) * GLIDE_TAN / FT;
         let mut ac = self.blank(t, Kind::Arrival, stand, pos, end.heading, alt, Phase::Approach);
@@ -911,6 +1020,9 @@ impl Sim {
         if self.auto_traffic {
             self.traffic();
         }
+        if self.scenario.is_some() {
+            self.scripted_traffic();
+        }
         let ap = &self.airport;
         let snap: Vec<Snap> = self
             .aircraft
@@ -919,6 +1031,7 @@ impl Sim {
                 id: a.id,
                 pos: a.pos,
                 ground: a.on_ground(),
+                on_stand: matches!(a.phase, Phase::AtStand | Phase::Cleared | Phase::Parked),
                 on_runway: if a.on_ground() { ap.runway_at(a.pos, 5.0) } else { None },
             })
             .collect();
@@ -958,6 +1071,11 @@ impl Sim {
 
     fn turnaround(&mut self, id: u32) {
         let Some(i) = self.aircraft.iter().position(|a| a.id == id) else { return };
+        if self.scenario.is_some() {
+            // Scenarios have no turnarounds: the aircraft stays on stand.
+            self.aircraft[i].timer = f32::INFINITY;
+            return;
+        }
         let airline: String = self.aircraft[i].callsign.chars().take(3).collect();
         let cs = self.new_callsign(Some(&airline));
         let dest = self.pick_name(|t| &t.destinations, DESTS);
@@ -1075,7 +1193,7 @@ fn follow(a: &mut Aircraft, ap: &Airport, dt: f32, vmax: f32) -> bool {
 
 fn blocked_by_traffic(a: &Aircraft, snap: &[Snap]) -> bool {
     snap.iter().any(|s| {
-        if s.id == a.id || !s.ground {
+        if s.id == a.id || !s.ground || s.on_stand {
             return false;
         }
         let v = s.pos - a.pos;
@@ -1516,5 +1634,88 @@ mod tests {
         s.taxi(id, Some("A3"), &[]).unwrap();
         run_until(&mut s, id, Phase::HoldingShort, 600.0);
         assert!(s.line_up(id).is_err());
+    }
+}
+
+#[cfg(test)]
+mod scenario_tests {
+    use super::*;
+    use crate::scenario::Scenario;
+
+    fn airport_for(icao: &str) -> Airport {
+        let (_, json) = Airport::BUILTIN
+            .iter()
+            .find(|(_, j)| Airport::from_json(j).unwrap().icao == icao)
+            .unwrap_or_else(|| panic!("no built-in airport {icao}"));
+        Airport::from_json(json).unwrap()
+    }
+
+    #[test]
+    fn builtin_scenarios_are_valid() {
+        for (name, json) in Scenario::BUILTIN {
+            let sc = Scenario::from_json(json).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(&sc.name, name);
+            let ap = airport_for(&sc.airport);
+            assert!(ap.runway_end(&sc.runway).is_some(), "{name}: runway {}", sc.runway);
+            sc.start_seconds().unwrap();
+            let mut seen = std::collections::HashSet::new();
+            for f in &sc.flights {
+                assert!(seen.insert(f.callsign.clone()), "{name}: {} twice", f.callsign);
+                let st = ap.find_node(NodeKind::Stand, &f.stand).unwrap_or_else(|| panic!("{name}: stand {}", f.stand));
+                let span = aircraft_type(&f.actype).unwrap().2;
+                assert!(
+                    ap.nodes[st].max_wingspan.is_none_or(|m| span <= m + 0.5),
+                    "{name}: {} too big for {}",
+                    f.actype,
+                    f.stand
+                );
+                let other = f.to.as_ref().or(f.from.as_ref()).unwrap();
+                assert!(
+                    ap.traffic.destinations.contains(other),
+                    "{name}: {other} is not in the airport's destinations"
+                );
+            }
+        }
+        assert_eq!(Scenario::for_airport("ENBR").len(), 3);
+    }
+
+    /// A simple controller that answers every request works each scenario to the end.
+    #[test]
+    fn scenarios_can_be_worked_to_the_end() {
+        for (name, json) in Scenario::BUILTIN {
+            let sc = Scenario::from_json(json).unwrap();
+            let mut s = Sim::from_scenario(airport_for(&sc.airport), &sc).unwrap();
+            assert_eq!((s.dep_runway.as_str(), s.wind_kt), (sc.runway.as_str(), sc.wind.1));
+            let mut t = 0.0;
+            while !s.log.iter().any(|l| l.text.starts_with("Scenario complete")) {
+                let ids: Vec<u32> = s.aircraft.iter().map(|a| a.id).collect();
+                for id in ids {
+                    let Some(a) = s.get(id) else { continue };
+                    let rwy = s.airport.runway_end(&a.runway).unwrap();
+                    let runway_busy = s.aircraft.iter().any(|b| {
+                        b.id != id
+                            && (matches!(b.phase, Phase::TakeoffRoll | Phase::LiningUp | Phase::LinedUp)
+                                || (b.phase == Phase::Approach && -(b.pos - rwy.threshold).dot(rwy.dir) < 6.0 * NM)
+                                || (b.on_ground() && s.airport.runway_at(b.pos, 5.0).is_some()))
+                    });
+                    let _ = match (a.phase, a.request) {
+                        (Phase::AtStand, Some(_)) => s.clearance(id),
+                        (Phase::Cleared, Some(_)) => s.pushback(id),
+                        (Phase::ReadyTaxi | Phase::Vacated, Some(_)) => s.taxi(id, None, &[]),
+                        (Phase::HoldingShort, _) if !runway_busy => s.takeoff(id),
+                        (Phase::Approach, _) if !a.cleared_land => s.land(id),
+                        (Phase::Airborne, _) if a.alt - s.airport.elevation_ft > 1500.0 => s.handoff(id),
+                        _ => Ok(()),
+                    };
+                }
+                s.run_for(2.0);
+                t += 2.0;
+                assert!(t < 3600.0, "{name}: not complete after an hour");
+            }
+            let n_dep = sc.flights.iter().filter(|f| f.is_departure()).count() as u32;
+            assert_eq!(s.stats.departures, n_dep, "{name}");
+            assert_eq!(s.stats.arrivals as usize, sc.flights.len() - n_dep as usize, "{name}");
+            assert_eq!((s.stats.go_arounds, s.stats.late_handoffs), (0, 0), "{name}");
+        }
     }
 }

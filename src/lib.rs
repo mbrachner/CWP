@@ -4,6 +4,7 @@
 pub mod airport;
 pub mod command;
 pub mod geo;
+pub mod scenario;
 pub mod sim;
 pub mod stt;
 pub mod tts;

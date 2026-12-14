@@ -1,0 +1,16 @@
+{
+ "name": "ENBR 1 Quiet evening",
+ "airport": "ENBR",
+ "description": "Two departures and two arrivals, well spaced, on runway 35. Work through the whole flow: clearance, pushback, taxi to A9, line-up, take-off and hand-off; landing clearance and taxi to the stand.",
+ "start": "21:40",
+ "runway": "35",
+ "wind": [320, 6],
+ "atis": "K",
+ "seed": 11,
+ "flights": [
+  {"at": 0, "callsign": "WIF684", "type": "DH8D", "stand": "1R", "to": "ENZV", "call": 5},
+  {"at": 60, "callsign": "NAX603", "type": "B738", "stand": "25", "from": "ENGM", "final_nm": 10},
+  {"at": 300, "callsign": "SAS2873", "type": "A20N", "stand": "26", "to": "ENGM", "call": 20},
+  {"at": 480, "callsign": "WIF953", "type": "DH8D", "stand": "3", "from": "ENBO", "final_nm": 10}
+ ]
+}

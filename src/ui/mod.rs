@@ -13,6 +13,7 @@ mod speaker;
 mod speaker_web;
 
 use cwp::airport::Airport;
+use cwp::scenario::Scenario;
 use cwp::sim::{Aircraft, Kind, Phase, Sim, Who};
 use cwp::{command, voice};
 use egui::{Color32, RichText};
@@ -28,6 +29,8 @@ pub struct CwpApp {
     view: RadarView,
     /// Index into `Airport::BUILTIN`, or None for an airport loaded from a file.
     airport_choice: Option<usize>,
+    /// Index into `Scenario::BUILTIN` of the fixed scenario being flown, or None for random traffic.
+    scenario_choice: Option<usize>,
     /// Last speech-to-text result (message, is error).
     voice_status: Option<(String, bool)>,
     ptt: Ptt,
@@ -92,6 +95,7 @@ impl CwpApp {
             focus_cmd: true,
             view: RadarView::default(),
             airport_choice: None,
+            scenario_choice: None,
             voice_status: None,
             ptt,
             pilots,
@@ -108,12 +112,32 @@ impl CwpApp {
             Ok(ap) => {
                 self.sim = Sim::with_scenario(ap, random_seed());
                 self.airport_choice = Some(index);
+                self.scenario_choice = None;
                 self.selected = None;
                 self.cmd_error = None;
                 self.view = RadarView::default();
                 self.pilots.set_enabled(self.pilots.enabled, &self.sim);
             }
             Err(e) => self.cmd_error = Some(format!("cannot load airport: {e}")),
+        }
+    }
+
+    /// Restart on the current airport with a fixed scenario, or with random traffic (None).
+    fn load_scenario(&mut self, index: Option<usize>) {
+        let ap = self.sim.airport.clone();
+        let sim = match index {
+            None => Ok(Sim::with_scenario(ap, random_seed())),
+            Some(i) => Scenario::from_json(Scenario::BUILTIN[i].1).and_then(|sc| Sim::from_scenario(ap, &sc)),
+        };
+        match sim {
+            Ok(sim) => {
+                self.sim = sim;
+                self.scenario_choice = index;
+                self.selected = None;
+                self.cmd_error = None;
+                self.pilots.set_enabled(self.pilots.enabled, &self.sim);
+            }
+            Err(e) => self.cmd_error = Some(format!("cannot load scenario: {e}")),
         }
     }
 
@@ -297,6 +321,7 @@ impl CwpApp {
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         let mut pick = None;
+        let mut pick_scenario = None;
         ui.horizontal_wrapped(|ui| {
             let s = &mut self.sim;
             ui.label(RichText::new(format!("{} TWR", s.airport.icao)).strong().size(16.0));
@@ -311,6 +336,23 @@ impl CwpApp {
                     }
                 }
             });
+            let scenarios = Scenario::for_airport(&s.airport.icao);
+            if !scenarios.is_empty() {
+                let current = match self.scenario_choice {
+                    Some(i) => Scenario::BUILTIN[i].0,
+                    None => "Random traffic",
+                };
+                egui::ComboBox::from_id_salt("scenario").selected_text(current).show_ui(ui, |ui| {
+                    if ui.selectable_label(self.scenario_choice.is_none(), "Random traffic").clicked() {
+                        pick_scenario = Some(None);
+                    }
+                    for i in scenarios {
+                        if ui.selectable_label(self.scenario_choice == Some(i), Scenario::BUILTIN[i].0).clicked() {
+                            pick_scenario = Some(Some(i));
+                        }
+                    }
+                });
+            }
             ui.separator();
             ui.label(RichText::new(s.clock()).monospace().size(16.0).color(Color32::from_rgb(140, 230, 140)));
             ui.separator();
@@ -397,6 +439,9 @@ impl CwpApp {
         });
         if let Some(i) = pick {
             self.load_builtin(i);
+        }
+        if let Some(choice) = pick_scenario {
+            self.load_scenario(choice);
         }
     }
 

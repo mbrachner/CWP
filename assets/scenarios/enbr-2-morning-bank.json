@@ -1,0 +1,24 @@
+{
+ "name": "ENBR 2 Morning departure bank",
+ "airport": "ENBR",
+ "description": "The first wave of the day on runway 35: nine departures from neighbouring stands within ten minutes, with three arrivals in between. Sequence the pushbacks, keep the taxiway clear for the arrivals and use the A holding points to get departures out between landings.",
+ "start": "06:50",
+ "runway": "35",
+ "wind": [10, 9],
+ "atis": "C",
+ "seed": 22,
+ "flights": [
+  {"at": 0, "callsign": "NAX600", "type": "B738", "stand": "4", "to": "ENGM", "call": 5},
+  {"at": 0, "callsign": "SAS260", "type": "A20N", "stand": "6", "to": "ENGM", "call": 30},
+  {"at": 0, "callsign": "WIF610", "type": "DH8D", "stand": "1L", "to": "ENAL", "call": 50},
+  {"at": 0, "callsign": "KLM1182", "type": "E190", "stand": "8", "to": "EHAM", "call": 75},
+  {"at": 90, "callsign": "NAX1830", "type": "B738", "stand": "5", "to": "ENTC", "call": 30},
+  {"at": 120, "callsign": "WIF423", "type": "DH8D", "stand": "1R", "from": "ENVA", "final_nm": 10},
+  {"at": 150, "callsign": "DLH867", "type": "A320", "stand": "7", "to": "EDDF", "call": 20},
+  {"at": 200, "callsign": "FIN864", "type": "A320", "stand": "9", "to": "EFHK", "call": 20},
+  {"at": 300, "callsign": "SAS1072", "type": "A20N", "stand": "25", "from": "ENGM", "final_nm": 10},
+  {"at": 420, "callsign": "NAX1840", "type": "B38M", "stand": "3", "to": "ENBO", "call": 10},
+  {"at": 480, "callsign": "NAX613", "type": "B738", "stand": "26", "from": "ENGM", "final_nm": 10},
+  {"at": 600, "callsign": "WIF632", "type": "DH8D", "stand": "11", "to": "ENVA", "call": 10}
+ ]
+}

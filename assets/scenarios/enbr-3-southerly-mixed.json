@@ -1,0 +1,25 @@
+{
+ "name": "ENBR 3 Southerly, mixed",
+ "airport": "ENBR",
+ "description": "Runway 17 with a steady stream of arrivals about four minutes apart and departures in between. Landing on 17, aircraft roll nearly to the end before they can vacate, so each take-off has to fit a gap between landings: have the departure lined up before the arrival lands and clear it as soon as the runway is vacated.",
+ "start": "15:20",
+ "runway": "17",
+ "wind": [160, 16],
+ "atis": "P",
+ "seed": 33,
+ "flights": [
+  {"at": 0, "callsign": "SAS1867", "type": "A20N", "stand": "26", "from": "EKCH", "final_nm": 7},
+  {"at": 0, "callsign": "WIF552", "type": "DH8D", "stand": "1R", "to": "ENZV", "call": 10},
+  {"at": 30, "callsign": "NAX1745", "type": "B738", "stand": "4", "to": "ENGM", "call": 15},
+  {"at": 200, "callsign": "KLM1185", "type": "E190", "stand": "23", "from": "EHAM", "final_nm": 10},
+  {"at": 220, "callsign": "BAW797", "type": "A320", "stand": "18", "to": "EGLL", "call": 10},
+  {"at": 440, "callsign": "NAX609", "type": "B38M", "stand": "5", "from": "ENGM", "final_nm": 10},
+  {"at": 400, "callsign": "SAS269", "type": "A20N", "stand": "9", "to": "ENGM", "call": 10},
+  {"at": 680, "callsign": "WIF557", "type": "DH8D", "stand": "1L", "from": "ENTC", "final_nm": 10},
+  {"at": 620, "callsign": "DLH881", "type": "A320", "stand": "15", "to": "EDDF", "call": 20},
+  {"at": 920, "callsign": "NAX615", "type": "B738", "stand": "6", "from": "ENGM", "final_nm": 10},
+  {"at": 860, "callsign": "FIN866", "type": "A320", "stand": "16", "to": "EFHK", "call": 10},
+  {"at": 1160, "callsign": "SAS1090", "type": "A20N", "stand": "7", "from": "ENGM", "final_nm": 10},
+  {"at": 1100, "callsign": "WIF570", "type": "DH8D", "stand": "17", "to": "ENBO", "call": 10}
+ ]
+}
