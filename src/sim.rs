@@ -1763,7 +1763,7 @@ mod scenario_tests {
     fn santa_lands_on_taxiway_y() {
         let sc = Scenario::from_json(Scenario::BUILTIN[0].1).unwrap();
         let mut s = Sim::from_scenario(airport_for("ENBR"), &sc).unwrap();
-        s.run_for(781.0);
+        s.run_for(61.0);
         let santa = s.aircraft.iter().find(|a| a.unknown).map(|a| a.id).expect("santa is on the way");
         let a = s.get(santa).unwrap();
         assert_eq!((a.phase, a.actype.as_str()), (Phase::Unannounced, "SLEI"));

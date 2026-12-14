@@ -360,6 +360,53 @@ pub fn show(ui: &mut egui::Ui, sim: &Sim, view: &mut RadarView, selected: &mut O
     out
 }
 
+/// Side view of a sleigh pulled by two reindeer, centred on `c`, facing right on screen if
+/// `right`, else left. `k` is pixels per drawing unit (the picture is 48 units long).
+fn draw_sleigh(painter: &egui::Painter, c: Pos2, right: bool, k: f32, color: Color32) -> Rect {
+    let red = Color32::from_rgb(230, 40, 40);
+    let dir = if right { 1.0 } else { -1.0 };
+    // Drawing units: u forward, v up; the picture spans u -24..24, v 0..21.
+    let p = |u: f32, v: f32| c + vec2(u * dir * k, -(v - 10.0) * k);
+    let line = |pts: &[(f32, f32)], w: f32| {
+        let pts: Vec<Pos2> = pts.iter().map(|&(u, v)| p(u, v)).collect();
+        painter.add(Shape::line(pts, Stroke::new(w, color)));
+    };
+    // Sleigh: runner curling up at the front, body, backrest, Santa with his hat.
+    line(&[(-25.0, 1.0), (-23.0, 0.0), (-7.0, 0.0), (-5.0, 2.0), (-6.0, 4.0)], 1.5 * k.min(1.5));
+    line(&[(-20.0, 0.0), (-20.0, 3.0)], 1.0);
+    line(&[(-11.0, 0.0), (-11.0, 3.0)], 1.0);
+    painter.add(Shape::convex_polygon(
+        vec![p(-23.0, 3.0), p(-8.0, 3.0), p(-7.0, 8.0), p(-17.0, 8.0), p(-21.0, 12.0), p(-24.0, 12.0)],
+        color,
+        Stroke::NONE,
+    ));
+    painter.circle_filled(p(-14.0, 11.0), 2.6 * k, red);
+    painter.add(Shape::convex_polygon(vec![p(-16.5, 13.0), p(-11.5, 13.0), p(-15.0, 17.0)], red, Stroke::NONE));
+    painter.circle_filled(p(-15.0, 17.0), 0.8 * k, Color32::WHITE);
+    // Reins from the sleigh to the lead reindeer.
+    line(&[(-12.0, 10.0), (4.0, 12.0), (18.0, 13.0)], 1.0);
+    // Two reindeer: body, legs at full gallop, neck, head, antlers; the lead one has a red nose.
+    for (u0, lead) in [(-3.0, false), (11.0, true)] {
+        painter.add(Shape::convex_polygon(
+            vec![p(u0, 7.0), p(u0 + 8.0, 7.0), p(u0 + 9.0, 9.0), p(u0 + 8.0, 11.0), p(u0, 11.0), p(u0 - 1.0, 9.0)],
+            color,
+            Stroke::NONE,
+        ));
+        for (a, b) in [(0.5, -2.0), (2.0, 0.5), (6.5, 9.0), (8.0, 11.0)] {
+            line(&[(u0 + a, 7.5), (u0 + b, 1.0)], 1.2);
+        }
+        line(&[(u0 + 8.0, 10.0), (u0 + 10.0, 14.0)], 2.0 * k.min(1.5));
+        painter.circle_filled(p(u0 + 11.0, 14.5), 1.6 * k, color);
+        line(&[(u0 + 10.0, 15.5), (u0 + 8.5, 20.0), (u0 + 7.0, 21.0)], 1.0);
+        line(&[(u0 + 9.2, 18.0), (u0 + 10.5, 19.5)], 1.0);
+        line(&[(u0 + 11.0, 15.5), (u0 + 11.5, 20.0), (u0 + 13.0, 21.0)], 1.0);
+        if lead {
+            painter.circle_filled(p(u0 + 12.8, 14.3), 0.9 * k.max(1.2), red);
+        }
+    }
+    Rect::from_two_pos(p(-25.0, 0.0), p(24.0, 21.0))
+}
+
 fn parked(a: &Aircraft) -> bool {
     matches!(a.phase, Phase::AtStand | Phase::Cleared | Phase::Parked)
 }
@@ -394,7 +441,15 @@ fn draw_aircraft(
         );
     }
 
-    let target_rect = if a.on_ground() {
+    let target_rect = if a.actype == "SLEI" {
+        if !a.on_ground() {
+            let ahead = view.to_screen(rect, a.pos + P::from_heading(a.heading) * (a.gs * 30.0));
+            painter.line_segment([c, ahead], Stroke::new(1.0, color));
+        }
+        // Life size the team is about 25 m long; never smaller than a readable icon.
+        let k = (25.0 * view.scale / 48.0).max(1.2);
+        draw_sleigh(painter, c, fwd.x >= 0.0, k, color)
+    } else if a.on_ground() {
         let span_px = (40.0 * view.scale).max(16.0);
         let k = span_px / 40.0;
         let tf = |x: f32, y: f32| c + right * (x * k) + fwd * (y * k);
