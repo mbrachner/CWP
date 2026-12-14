@@ -289,6 +289,14 @@ pub fn show(
         painter.extend(Shape::dashed_line(&pts, Stroke::new(2.0, Color32::from_rgb(80, 230, 230)), 6.0, 4.0));
     }
 
+    // An ALARM that is still sounding (not silenced, sim running) blinks its identification.
+    let chiming = |al: &Alert| al.stage == Stage::Alarm && !sim.paused && !silenced.contains(&al.key());
+    let now = ui.input(|i| i.time);
+    let blink_off = (now * 2.0) as i64 % 2 == 1;
+    if sim.alerts.iter().any(chiming) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+
     // Aircraft.
     // Moving and selected traffic gets first pick of label positions; parked traffic last.
     let mut order: Vec<&Aircraft> = sim.aircraft.iter().collect();
@@ -296,8 +304,17 @@ pub fn show(
     let mut hit: Vec<(u32, Rect)> = Vec::new();
     let mut placed: Vec<Rect> = Vec::new();
     for a in order {
-        let r =
-            draw_aircraft(&painter, view, rect, a, *selected == Some(a.id), sim.time, &mut placed, sim.alert_for(a.id));
+        let r = draw_aircraft(
+            &painter,
+            view,
+            rect,
+            a,
+            *selected == Some(a.id),
+            sim.time,
+            &mut placed,
+            sim.alert_for(a.id),
+            sim.alert_for(a.id).is_some_and(|al| chiming(al) && blink_off),
+        );
         // Unknown traffic has nothing to select: no flight plan, no instructions.
         if !a.unknown {
             hit.push((a.id, r));
@@ -316,7 +333,7 @@ pub fn show(
     // Alert window (as in the EUROCONTROL SMAS specification, figure 12): one row per alert
     // with location, identification on the alert colour, alert text and the audible-warning
     // button (ALARM only) that silences it.
-    let speakers = alert_window(&painter, rect, &sim.alerts, silenced);
+    let speakers = alert_window(&painter, rect, &sim.alerts, silenced, |al| chiming(al) && blink_off);
     if response.clicked()
         && let Some(pos) = response.interact_pointer_pos()
         && let Some((key, _)) = speakers.iter().find(|(_, r)| r.contains(pos))
@@ -443,6 +460,8 @@ fn draw_aircraft(
     time: f64,
     placed: &mut Vec<Rect>,
     alert: Option<&Alert>,
+    // The blinking identification of a sounding ALARM, in its dark half: no box.
+    ident_dark: bool,
 ) -> Rect {
     let base = match a.kind {
         _ if a.unknown => UNKNOWN,
@@ -522,6 +541,7 @@ fn draw_aircraft(
     // the identification on a box in the alert colour (red ALARM, yellow INFORMATION).
     let head = alert.map(|al| painter.layout_no_wrap(al.text.clone(), font.clone(), stage_color(al.stage)));
     let ident_color = match alert.map(|al| al.stage) {
+        Some(st) if ident_dark => stage_color(st),
         Some(Stage::Alarm) => Color32::WHITE,
         Some(Stage::Information) => Color32::BLACK,
         None => color,
@@ -562,7 +582,9 @@ fn draw_aircraft(
         y += h + 2.0;
     }
     let ir = Rect::from_min_size(pos2(lpos.x, y), g_ident.size());
-    if let Some(al) = alert {
+    if let Some(al) = alert
+        && !ident_dark
+    {
         painter.rect_filled(ir.expand2(vec2(2.0, 0.0)), 0.0, stage_color(al.stage));
     }
     painter.galley(ir.min, g_ident, Color32::WHITE);
@@ -583,6 +605,8 @@ fn alert_window(
     rect: Rect,
     alerts: &[Alert],
     silenced: &HashSet<String>,
+    // Whether an alert's identification is in the dark half of its blink.
+    dark: impl Fn(&Alert) -> bool,
 ) -> Vec<(String, Rect)> {
     let font = FontId::monospace(12.0);
     let (w, row) = (430.0, 18.0);
@@ -609,8 +633,15 @@ fn alert_window(
         for name in &al.names {
             let g = painter.layout_no_wrap(name.clone(), font.clone(), Color32::WHITE);
             let r = Rect::from_min_size(pos2(x, y + 2.0), vec2(g.size().x + 8.0, row - 4.0));
-            painter.rect_filled(r, 0.0, col);
-            let fg = if al.stage == Stage::Alarm { Color32::WHITE } else { Color32::BLACK };
+            let dark = dark(al);
+            if !dark {
+                painter.rect_filled(r, 0.0, col);
+            }
+            let fg = match al.stage {
+                _ if dark => col,
+                Stage::Alarm => Color32::WHITE,
+                Stage::Information => Color32::BLACK,
+            };
             painter.text(r.center(), Align2::CENTER_CENTER, name, font.clone(), fg);
             x = r.right() + 4.0;
         }
