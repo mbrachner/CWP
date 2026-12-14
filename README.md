@@ -269,9 +269,10 @@ Scenarios are JSON files in `assets/scenarios` and are listed in `Scenario::BUIL
 ```
 
 A flight with `"land_on": "Y"` (and neither `to` nor `from`) is unknown traffic: it has no flight plan, no strip
-and no label, never calls, takes no instructions, lands on that taxiway without clearance (3° descent onto the
-longest straight stretch on its way to the stand) and taxis to its stand by itself. It raises a NON COOP alert:
-ALARM while it flies or moves, INFORMATION once it stands on the stand, labelled "UNKNOWN". (The SMAS specification
+and no label, never calls, takes no instructions, appears at `at` just landed on that taxiway without clearance (at
+the start of the longest straight stretch on its way to the stand, rolling at landing speed) and taxis to its
+stand by itself. It raises a NON COOP alert:
+ALARM while it moves, INFORMATION once it stands on the stand, labelled "UNKNOWN". (The SMAS specification
 itself cannot detect non-cooperative mobiles and defines no such alert; it asks for a list of them "through means
 of an additional table, mobile list or labels on the HMI", which this alert provides.) Its type can be `SLEI`, which the radar draws as a sleigh with two reindeer.
 

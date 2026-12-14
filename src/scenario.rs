@@ -54,7 +54,8 @@ pub struct Flight {
     /// Arrivals: distance from the threshold when it appears, in NM (default 10).
     #[serde(default)]
     pub final_nm: Option<f32>,
-    /// Unknown traffic: lands on this taxiway without a word and taxis to `stand` on its own.
+    /// Unknown traffic: appears at `at` just landed on this taxiway (no approach), without a
+    /// word, and taxis to `stand` on its own.
     /// It has no flight plan (no "to" or "from"), no strip and no label, and takes no
     /// instructions.
     #[serde(default)]

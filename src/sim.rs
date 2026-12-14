@@ -39,9 +39,8 @@ pub enum Phase {
     TaxiIn,
     Parked,
     GoAround,
-    /// Unannounced traffic descending onto a taxiway (see `Flight::land_on`).
-    Unannounced,
-    /// Unannounced traffic rolling out and taxiing to a stand on its own.
+    /// Unannounced traffic that has landed on a taxiway (see `Flight::land_on`), rolling out
+    /// and taxiing to a stand on its own.
     UnannouncedTaxi,
 }
 
@@ -65,12 +64,12 @@ impl Phase {
             Phase::TaxiIn => "TAXI IN",
             Phase::Parked => "PARKED",
             Phase::GoAround => "GO AROUND",
-            Phase::Unannounced | Phase::UnannouncedTaxi => "UNKNOWN",
+            Phase::UnannouncedTaxi => "UNKNOWN",
         }
     }
 
     pub fn on_ground(self) -> bool {
-        !matches!(self, Phase::Airborne | Phase::Approach | Phase::GoAround | Phase::Unannounced)
+        !matches!(self, Phase::Airborne | Phase::Approach | Phase::GoAround)
     }
 }
 
@@ -507,9 +506,9 @@ impl Sim {
         Ok(())
     }
 
-    /// Unknown traffic that lands on taxiway `twy` without a word and taxis to `stand` on its
-    /// own: it touches down on the longest straight stretch of that taxiway on its way to the
-    /// stand, after a 3° descent from 3 NM.
+    /// Unknown traffic that has just landed on taxiway `twy` without a word and taxis to `stand`
+    /// on its own. It appears at the moment of touchdown, at the start of the longest straight
+    /// stretch of that taxiway on its way to the stand, rolling at landing speed.
     fn spawn_unannounced(
         &mut self,
         f: &crate::scenario::Flight,
@@ -521,16 +520,15 @@ impl Sim {
             self.airport.taxiway_landing(twy, stand).ok_or_else(|| format!("no straight stretch of {twy}"))?;
         let ap = &self.airport;
         let (td, next) = (ap.nodes[route[0]].pos, ap.nodes[route[1]].pos);
-        let dir = (next - td).norm();
-        let dist = 3.0 * NM;
-        let alt = ap.elevation_ft + dist * GLIDE_TAN / FT;
-        let mut ac = self.blank(t, Kind::Arrival, stand, td - dir * dist, dir.heading(), alt, Phase::Unannounced);
+        let (heading, alt) = ((next - td).heading(), ap.elevation_ft);
+        let mut ac = self.blank(t, Kind::Arrival, stand, td, heading, alt, Phase::UnannouncedTaxi);
         ac.callsign = f.callsign.clone();
         ac.unknown = true;
         ac.adep = String::new();
         ac.ades = String::new();
         ac.gs = 110.0 * KT;
-        ac.route = route;
+        ac.node = Some(route[0]);
+        ac.route = route[1..].to_vec();
         self.aircraft.push(ac);
         Ok(())
     }
@@ -1246,8 +1244,8 @@ impl Sim {
                 }
             }
         }
-        // Non-cooperative traffic (no transponder, no flight plan): ALARM while it flies or
-        // moves, INFORMATION once it stands still on a stand, for as long as it is there.
+        // Non-cooperative traffic (no transponder, no flight plan): ALARM while it moves,
+        // INFORMATION once it stands still on a stand, for as long as it is there.
         for a in self.aircraft.iter().filter(|a| a.unknown) {
             let mut al = alarm(where_is(ap, a), &[a], "NON COOP");
             if a.phase == Phase::Parked {
@@ -1517,21 +1515,6 @@ fn tick(a: &mut Aircraft, ap: &Airport, snap: &[Snap], dt: f32, tower: &str, evs
                 a.route = path;
                 a.exit_via = ap.nodes[h].name.clone();
                 a.set_phase(Phase::Vacating);
-            }
-        }
-        Phase::Unannounced => {
-            // Straight down the 3° path to the touchdown node (route[0]), then roll out.
-            let Some(&td) = a.route.first() else { return };
-            let to = ap.nodes[td].pos - a.pos;
-            let step = a.gs * dt;
-            if to.len() <= step {
-                a.pos = ap.nodes[td].pos;
-                a.alt = elev;
-                a.node = Some(a.route.remove(0));
-                a.set_phase(Phase::UnannouncedTaxi);
-            } else {
-                a.pos += to.norm() * step;
-                a.alt = elev + (to.len() - step) * GLIDE_TAN / FT;
             }
         }
         Phase::UnannouncedTaxi => {
@@ -1837,8 +1820,8 @@ mod scenario_tests {
     }
 
     /// A simple controller that answers every request works each scenario to the end.
-    /// Santa lands on taxiway Y on the Quiet evening: down the 3° path, no clearance, no radio,
-    /// rolls out along Y and taxis to stand 28 by himself.
+    /// Santa on the Quiet evening appears just landed on taxiway Y, without clearance or a word
+    /// on the radio, rolls out along Y and taxis to stand 28 by himself.
     #[test]
     fn santa_lands_on_taxiway_y() {
         let sc = Scenario::from_json(Scenario::BUILTIN[0].1).unwrap();
@@ -1846,26 +1829,21 @@ mod scenario_tests {
         s.run_for(61.0);
         let santa = s.aircraft.iter().find(|a| a.unknown).map(|a| a.id).expect("santa is on the way");
         let a = s.get(santa).unwrap();
-        assert_eq!((a.phase, a.actype.as_str()), (Phase::Unannounced, "SLEI"));
+        // It appears already landed: on the ground, on Y, at landing speed.
+        assert_eq!((a.phase, a.actype.as_str()), (Phase::UnannouncedTaxi, "SLEI"));
+        assert!(a.on_ground() && a.gs > 40.0, "{}", a.gs);
+        let n = a.node.unwrap();
+        assert!(s.airport.edges.iter().any(|e| e.taxiway == "Y" && (e.a == n || e.b == n)), "not on Y");
         assert!(s.actions(a).is_empty());
-        // SMAS-style NON COOP alert: ALARM while it flies and moves, INFORMATION on the stand.
+        // SMAS-style NON COOP alert: ALARM while it moves, INFORMATION on the stand.
         let al = s.alert_for(santa).expect("NON COOP alert");
-        assert_eq!((al.stage, al.text.as_str(), al.location.as_str()), (Stage::Alarm, "NON COOP", "AIR"));
+        assert_eq!((al.stage, al.text.as_str(), al.location.as_str()), (Stage::Alarm, "NON COOP", "TWY Y"));
         assert_eq!(al.names, ["UNKNOWN"]);
         let mut seen_y = false;
-        let mut touched = false;
         for _ in 0..900 {
             s.run_for(1.0);
             let a = s.get(santa).unwrap();
-            if !touched && a.phase == Phase::UnannouncedTaxi {
-                touched = true;
-                let n = a.node.unwrap();
-                assert!(
-                    s.airport.edges.iter().any(|e| e.taxiway == "Y" && (e.a == n || e.b == n)),
-                    "touchdown is not on Y"
-                );
-                assert!(s.airport.runway_at(a.pos, 5.0).is_none());
-            }
+            assert!(s.airport.runway_at(a.pos, 5.0).is_none(), "santa is on the runway");
             let al = s.alert_for(santa).unwrap();
             if a.phase == Phase::UnannouncedTaxi && al.location == "TWY Y" {
                 assert_eq!(al.stage, Stage::Alarm);
@@ -1876,7 +1854,6 @@ mod scenario_tests {
             }
         }
         let a = s.get(santa).unwrap();
-        assert!(touched);
         assert_eq!((a.phase, s.airport.nodes[a.node.unwrap()].name.as_str()), (Phase::Parked, "28"));
         assert!(seen_y, "the alert never said TWY Y");
         let al = s.alert_for(santa).unwrap();
