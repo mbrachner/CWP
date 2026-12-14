@@ -251,7 +251,7 @@ hand-offs). Picking the scenario again restarts it.
 
 | Scenario | Runway | What it trains |
 |----------|--------|----------------|
-| ENBR 1 Quiet evening | 35 | Two departures and two arrivals, well spaced: the whole flow once |
+| ENBR 1 Quiet evening | 35 | One departure and one arrival (and Santa at 21:44:20): the whole flow once |
 | ENBR 2 Morning departure bank | 35 | Nine departures from neighbouring stands within ten minutes, three arrivals in between |
 | ENBR 3 Southerly, mixed | 17 | Arrivals about four minutes apart, a departure in every gap |
 

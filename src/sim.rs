@@ -1832,7 +1832,9 @@ mod scenario_tests {
     fn santa_lands_on_taxiway_y() {
         let sc = Scenario::from_json(Scenario::BUILTIN[0].1).unwrap();
         let mut s = Sim::from_scenario(airport_for("ENBR"), &sc).unwrap();
-        s.run_for(61.0);
+        let at = sc.flights.iter().find(|f| f.land_on.is_some()).unwrap().at;
+        assert_eq!(at, 260.0, "Santa appears at 21:44:20");
+        s.run_for(at as f32 + 1.0);
         let santa = s.aircraft.iter().find(|a| a.unknown).map(|a| a.id).expect("santa is on the way");
         let a = s.get(santa).unwrap();
         // It appears already landed: on the ground, on Y, at landing speed.
@@ -1844,7 +1846,7 @@ mod scenario_tests {
         // One call on the frequency when he appears, without a callsign.
         let calls: Vec<&LogEntry> = s.log.iter().filter(|l| l.who == Who::Pilot(UNKNOWN_STATION.into())).collect();
         assert_eq!(calls.len(), 1);
-        assert_eq!((calls[0].time.round(), calls[0].text.as_str()), (60.0, "Ho, ho, ho!"));
+        assert_eq!((calls[0].time.round(), calls[0].text.as_str()), (at as _, "Ho, ho, ho!"));
         // SMAS-style NON COOP alert: ALARM while it moves, INFORMATION on the stand.
         let al = s.alert_for(santa).expect("NON COOP alert");
         assert_eq!((al.stage, al.text.as_str(), al.location.as_str()), (Stage::Alarm, "NON COOP", "TWY Y"));
